@@ -104,7 +104,7 @@ export default function App() {
     const importedWeights = parsed.weights as BodyWeightEntry[];
     const importedFoods = parsed.savedFoods as SavedFood[];
     if (importedEntries.some((item) => !item.id || !item.date || !item.name || !Number.isFinite(item.calories)) || importedWater.some((item) => !item.date || !Number.isFinite(item.amountMl))) throw new Error("The backup contains invalid food or water records.");
-    await db.transaction("rw", db.entries, db.water, db.weights, db.savedFoods, db.profile, db.preferences, async () => {
+    await db.transaction("rw", [db.entries, db.water, db.weights, db.savedFoods, db.profile, db.preferences], async () => {
       await db.entries.clear(); await db.water.clear(); await db.weights.clear(); await db.savedFoods.clear();
       await db.entries.bulkPut(importedEntries); await db.water.bulkPut(importedWater); await db.weights.bulkPut(importedWeights); await db.savedFoods.bulkPut(importedFoods);
       if (importedProfile) await db.profile.put(importedProfile);
