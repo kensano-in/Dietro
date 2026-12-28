@@ -55,6 +55,10 @@ export default function NutritionSheet({ open, meal, editingEntry, savedFoods, p
     } else { setManual(emptyManual); setReviewItems([]); }
   }, [open, meal, editingEntry]);
   useEffect(() => {
+    if (!open || !editingEntry || !manual.name.trim()) return;
+    setReviewItems([asFoodItem(manual)]);
+  }, [manual, editingEntry, open]);
+  useEffect(() => {
     if (!open) return;
     window.history.pushState({ dietroSheet: true }, "", window.location.pathname + window.location.search + "#log");
     const handleBack = () => onClose();
@@ -90,8 +94,8 @@ export default function NutritionSheet({ open, meal, editingEntry, savedFoods, p
   const addManual = () => {
     if (!manual.name.trim()) { setMessage("Add a food name first."); return; }
     const item = asFoodItem(manual);
-    setReviewItems((current) => [...current, item]);
-    setMessage("Added to review.");
+    setReviewItems((current) => editingEntry ? [item] : [...current, item]);
+    setMessage(editingEntry ? "Updated food details." : "Added to review.");
   };
   const selectSaved = (food: SavedFood) => { setReviewItems((current) => [...current, { ...food, id: crypto.randomUUID(), baseQuantity: food.quantity }]); setMessage(food.name + " added to review."); };
   const updateQuantity = (id: string, quantity: number) => setReviewItems((items) => items.map((item) => item.id === id ? scaleReviewItem(item, quantity) : item));

@@ -1,6 +1,7 @@
 import { Check, Download, KeyRound, RefreshCw, ShieldCheck, Upload } from "lucide-react";
 import { useEffect, useState, type ChangeEvent, type FormEvent } from "react";
 import type { ActivityLevel, Goal, Preferences, Profile, ProviderName, Sex } from "../types";
+import { calculateTargets } from "../lib/nutrition";
 
 interface Props {
   profile: Profile; preferences: Preferences; aiKey: string;
@@ -25,6 +26,7 @@ export default function SettingsScreen({ profile, preferences, aiKey, onProfileS
   useEffect(() => setPrefs(preferences), [preferences]);
   const setDraftField = <K extends keyof Profile>(key: K, value: Profile[K]) => setDraft((current) => ({ ...current, [key]: value }));
   const setTarget = (key: "calories" | "proteinG" | "carbsG" | "fatG", value: number) => setDraft((current) => ({ ...current, targets: { ...current.targets, [key]: value } }));
+  const recalculateTargets = () => setDraft((current) => ({ ...current, targets: calculateTargets({ age: current.age, sex: current.sex, heightCm: current.heightCm, weightKg: current.weightKg, activity: current.activity, goal: current.goal }) }));
   const saveProfile = async (event: FormEvent<HTMLFormElement>) => { event.preventDefault(); await onProfileSave({ ...draft, updatedAt: new Date().toISOString() }); setSaveMessage("Targets saved to this device."); window.setTimeout(() => setSaveMessage(""), 2500); };
   const updateProvider = (provider: ProviderName) => setPrefs((current) => ({ ...current, provider, model: modelOptions[provider][0].value }));
   const testKey = async () => { setTesting(true); setTestMessage(""); try { setTestMessage(await onTestConnection()); } catch (error) { setTestMessage(error instanceof Error ? error.message : "Connection test failed."); } finally { setTesting(false); } };
@@ -36,7 +38,7 @@ export default function SettingsScreen({ profile, preferences, aiKey, onProfileS
       <div className="field-grid two"><label className="field"><span>Height <small>cm</small></span><input type="number" min="100" max="240" value={draft.heightCm} onChange={(event) => setDraftField("heightCm", Number(event.target.value))} required /></label><label className="field"><span>Weight <small>kg</small></span><input type="number" min="25" max="350" step="0.1" value={draft.weightKg} onChange={(event) => setDraftField("weightKg", Number(event.target.value))} required /></label></div>
       <label className="field"><span>Activity</span><select value={draft.activity} onChange={(event) => setDraftField("activity", event.target.value as ActivityLevel)}><option value="sedentary">Sedentary</option><option value="light">Light</option><option value="moderate">Moderate</option><option value="active">Active</option><option value="athlete">Athlete</option></select></label>
       <label className="field"><span>Goal</span><select value={draft.goal} onChange={(event) => setDraftField("goal", event.target.value as Goal)}><option value="lose">Lose weight</option><option value="maintain">Maintain</option><option value="gain">Gain weight</option></select></label>
-      <div className="settings-divider" /><div className="section-heading compact"><div><span className="eyebrow">MACRO TARGETS</span><h3>Manual override</h3></div><span className="small-note">Daily values</span></div>
+      <button type="button" className="text-button recalculate-button" onClick={recalculateTargets}>Recalculate recommended targets</button><div className="settings-divider" /><div className="section-heading compact"><div><span className="eyebrow">MACRO TARGETS</span><h3>Manual override</h3></div><span className="small-note">Daily values</span></div>
       <div className="field-grid two"><label className="field"><span>Calories <small>kcal</small></span><input type="number" min="800" max="8000" value={draft.targets.calories} onChange={(event) => setTarget("calories", Number(event.target.value))} /></label><label className="field"><span>Protein <small>g</small></span><input type="number" min="0" max="500" value={draft.targets.proteinG} onChange={(event) => setTarget("proteinG", Number(event.target.value))} /></label><label className="field"><span>Carbs <small>g</small></span><input type="number" min="0" max="1000" value={draft.targets.carbsG} onChange={(event) => setTarget("carbsG", Number(event.target.value))} /></label><label className="field"><span>Fat <small>g</small></span><input type="number" min="0" max="500" value={draft.targets.fatG} onChange={(event) => setTarget("fatG", Number(event.target.value))} /></label></div>
       <label className="field"><span>Daily water goal <small>ml</small></span><input type="number" min="250" max="10000" step="250" value={prefs.waterGoalMl} onChange={(event) => setPrefs((current) => ({ ...current, waterGoalMl: Number(event.target.value) }))} /></label>
       <button type="submit" className="primary-button full"><Check size={17} /> Save goals & targets</button>{saveMessage && <p className="success-message">{saveMessage}</p>}
