@@ -14,6 +14,7 @@ const PROVIDERS: Record<ProviderName, { url: string; textModel: string; visionMo
   openrouter: { url: "https://openrouter.ai/api/v1/chat/completions", textModel: "meta-llama/llama-3.3-70b-instruct:free", visionModel: "google/gemma-3-12b-it:free" },
 };
 const PROVIDER_ORDER: ProviderName[] = ["gemini", "nvidia", "groq", "openrouter"];
+const requestWindows = new Map<string, { startedAt: number; count: number }>();
 function getEnvKeys(provider: ProviderName): string[] {
   const prefix = provider.toUpperCase();
   const values = [process.env[prefix + "_API_KEYS"], process.env[prefix + "_API_KEY"], process.env[prefix + "_API_KEY_2"], process.env[prefix + "_API_KEY_3"], process.env["AI_" + prefix + "_API_KEY"]];
@@ -62,6 +63,15 @@ function getHeader(req: ApiRequest, name: string): string | undefined {
   const value = req.headers[name.toLowerCase()] ?? req.headers[name];
   return Array.isArray(value) ? value[0] : value;
 }
+function allowRequest(req: ApiRequest): boolean {
+  const address = getHeader(req, "x-forwarded-for")?.split(",")[0]?.trim() || getHeader(req, "x-real-ip") || "unknown";
+  const now = Date.now();
+  const current = requestWindows.get(address);
+  if (!current || now - current.startedAt >= 60000) { requestWindows.set(address, { startedAt: now, count: 1 }); return true; }
+  if (current.count >= 20) return false;
+  current.count += 1;
+  return true;
+}
 function allowedOrigin(origin: string | undefined): boolean {
   if (!origin) return true;
   const allowed = (process.env.APP_ALLOWED_ORIGINS || "").split(",").map((item) => item.trim()).filter(Boolean);
@@ -77,6 +87,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
   if (origin) { res.setHeader("Access-Control-Allow-Origin", origin); res.setHeader("Access-Control-Allow-Headers", "Content-Type, X-User-AI-Key"); res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS"); }
   if (req.method === "OPTIONS") { res.status(204).end(); return; }
   if (req.method !== "POST") { res.status(405).json({ error: "Method not allowed." }); return; }
+  if (!allowRequest(req)) { res.status(429).json({ error: "Too many requests. Try again in a minute." }); return; }
   try {
     const rawBody = JSON.stringify(req.body ?? {}) || "";
     if (rawBody.length > 7500000) { res.status(413).json({ error: "Request is too large. Use a smaller image." }); return; }
@@ -100,7 +111,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
           let mode = request.mode;
           if (mode === "audio") { input = await transcribeGroq(key, input); mode = "text"; }
           const parsedContent = resultSchema.parse(extractJson(await callChat(provider, key, model, mode, input, request.mealType)));
-          res.status(200).json({ ...parsedContent, provider, model });
+          res.status(200).json(parsedContent);
           return;
         } catch (error) { failures.push(provider + ": " + (error instanceof Error ? error.message : "request failed")); }
       }
