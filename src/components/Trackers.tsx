@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react'
 import { addDays, dateKey, fmtDay } from '../lib/date.ts'
-import { mealName } from '../lib/prefs.ts'
 
 type Kind = 'steps' | 'sleep' | 'glucose' | 'exercise'
 interface Log { id: number; kind: Kind; date: string; value: number }
@@ -10,6 +9,7 @@ const KINDS: Record<Kind, [title: string, unit: string, max: number]> = {
 const GOALS: Partial<Record<Kind, number>> = { steps: 8000, sleep: 8, exercise: 30 }
 const QUICK: Record<Kind, number[]> = { steps: [1000, 2500], sleep: [7, 8], glucose: [], exercise: [15, 30] }
 const DEFAULT_HABITS = ['Eat protein', 'Eat fruit', 'Eat vegetables', 'Drink water', 'Move more', 'Sleep on time']
+const createLogId = () => Date.now()
 function load<T>(key: string, fallback: T): T {
   try { return (JSON.parse(localStorage.getItem(key) ?? 'null') as T | null) ?? fallback } catch { return fallback }
 }
@@ -93,6 +93,9 @@ export function Trackers() {
   const [title, unit, max] = KINDS[kind]
   const n = Number(value)
   const save = (next: Log[]) => { localStorage.setItem('trackers', JSON.stringify(next)); setLogs(next) }
+  const addLog = (entryValue: number) => {
+    save([{ id: createLogId(), kind, date: today, value: entryValue }, ...logs].slice(0, 600))
+  }
   const [list, setList] = useState<string[]>(() => load('habitList', DEFAULT_HABITS))
   const [habit, setHabit] = useState('')
   const [editing, setEditing] = useState(false)
@@ -112,7 +115,7 @@ export function Trackers() {
               <button key={k} type="button" aria-pressed={kind === k} className={`min-h-10 rounded-xl text-xs ${kind === k ? 'bg-accent text-black' : 'bg-raised'}`} onClick={() => { setKind(k); setValue('') }}>{KINDS[k][0]}</button>
             ))}
           </div>
-          <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (n > 0 && n <= max) { save([{ id: Date.now(), kind, date: today, value: n }, ...logs].slice(0, 600)); setValue('') } }}>
+          <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (n > 0 && n <= max) { addLog(n); setValue('') } }}>
             <input className="field" inputMode="decimal" aria-label={`${title} in ${unit}`} placeholder={title === 'Steps' ? 'Steps walked' : `${title} (${unit})`} value={value} onChange={(e) => setValue(e.target.value)} />
             <button type="submit" className="btn btn-primary" disabled={!(n > 0 && n <= max)}>Log</button>
           </form>
@@ -127,7 +130,7 @@ export function Trackers() {
               <>
                 {goal && <><p className="text-sm tabular-nums">Today: {week[6]!.toLocaleString('en-IN')} / {goal.toLocaleString('en-IN')} {unit}</p>
                   <div className="h-2 overflow-hidden rounded-full bg-raised"><div className="h-full bg-accent transition-[width]" style={{ width: `${Math.min(100, (week[6]! / goal) * 100)}%` }} /></div></>}
-                <div className="flex gap-2">{QUICK[kind].map((q) => <button key={q} type="button" className="btn btn-ghost flex-1 text-xs" onClick={() => save([{ id: Date.now(), kind, date: today, value: q }, ...logs].slice(0, 600))}>+{q} {unit}</button>)}</div>
+                <div className="flex gap-2">{QUICK[kind].map((q) => <button key={q} type="button" className="btn btn-ghost flex-1 text-xs" onClick={() => addLog(q)}>+{q} {unit}</button>)}</div>
                 <div className="flex h-12 items-end gap-1" aria-label="Last 7 days">{week.map((v, i) => <span key={i} className="flex-1 rounded-t bg-accent/70" style={{ height: `${Math.max(4, (v / max) * 100)}%` }} />)}</div>
               </>
             )

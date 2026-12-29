@@ -4,6 +4,8 @@ import { db } from '../lib/db.ts'
 import { fmtDay } from '../lib/date.ts'
 import { round, totals } from '../lib/nutrition.ts'
 
+const HISTORY_WINDOW_START = Date.now() - 7 * 86_400_000
+
 /** True when every word is found, allowing one wrong, missing or extra letter. */
 function near(name: string, query: string) {
   const one = (a: string, b: string) => {
@@ -23,7 +25,7 @@ export function History({ onDay, proteinGoal }: { onDay: (d: string) => void; pr
   for (const e of entries) protein.set(e.date, (protein.get(e.date) ?? 0) + totals(e).proteinG)
   const days = protein.size
   const [by, setBy] = useState<'calories' | 'proteinG'>('proteinG')
-  const since = new Date(Date.now() - 7 * 86_400_000).getTime()
+  const since = HISTORY_WINDOW_START
   const sums = new Map<string, number>()
   for (const e of entries) if (e.createdAt >= since) sums.set(e.name, (sums.get(e.name) ?? 0) + totals(e)[by])
   const top = [...sums].sort((a, b) => b[1] - a[1]).slice(0, 5)
