@@ -2,12 +2,15 @@ import { lazy, Suspense, useEffect, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { BarChart3, HeartPulse, House, Sparkles } from 'lucide-react'
 import type { Meal } from '../shared/schema.ts'
-import { db, saveGoals, type Entry } from './lib/db.ts'
+import { db, migrateLegacyStepLogs, replaceDaySteps, saveGoals, type Entry } from './lib/db.ts'
+import { recordConnectedAppSync, SOURCE_META, type ConnectedAppId } from './lib/activity.ts'
+import { parseSyncUrl, type SyncUrlPayload } from './lib/activityImport.ts'
 import { useToday } from './lib/useToday.ts'
 import { EditSheet } from './components/EditSheet.tsx'
 const LogSheet = lazy(() => import('./components/LogSheet.tsx').then(m => ({ default: m.LogSheet })))
 import { ErrorBoundary } from './components/ErrorBoundary.tsx'
 const Onboarding = lazy(() => import('./screens/Onboarding.tsx').then(m => ({ default: m.Onboarding })))
+import type { HealthTab } from './components/Trackers.tsx'
 const Trackers = lazy(() => import('./components/Trackers.tsx').then(m => ({ default: m.Trackers })))
 const Insights = lazy(() => import('./screens/Insights.tsx').then(m => ({ default: m.Insights })))
 const SettingsScreen = lazy(() => import('./screens/SettingsScreen.tsx').then(m => ({ default: m.SettingsScreen })))
@@ -29,11 +32,22 @@ export function App() {
   const today = useToday()
   const [picked, setPicked] = useState<string | null>(null) // null follows "today"
   const [screen, setScreen] = useState<Screen>('today')
+  const [healthTab, setHealthTab] = useState<HealthTab>('steps')
   const [overlay, setOverlay] = useState<Overlay>(null)
   const [userKey, setUserKey] = useState('') // BYOK: React memory only
   const [text, setText] = useState('') // survives closing the sheet
   const [toast, setToast] = useState('')
+  const [pendingSync, setPendingSync] = useState<SyncUrlPayload | null>(() => parseSyncUrl(window.location.search))
   const date = picked ?? today
+
+  useEffect(() => {
+    void migrateLegacyStepLogs()
+    if (window.location.search.includes('syncSteps=')) {
+      const clean = new URL(window.location.href)
+      for (const k of ['syncSteps', 'date', 'source', 'distanceKm', 'calories']) clean.searchParams.delete(k)
+      history.replaceState(history.state, '', clean.pathname + clean.search + clean.hash)
+    }
+  }, [])
 
   useEffect(() => {
     if (!toast) return
@@ -67,6 +81,10 @@ export function App() {
     if (history.state?.screen) history.replaceState({ screen: s }, '')
     else history.pushState({ screen: s }, '')
     setScreen(s)
+  }
+  const openHealth = (tab: HealthTab) => {
+    setHealthTab(tab)
+    go('trackers')
   }
 
   // "Customize" on a coach suggestion opens the log sheet with those foods typed in.
@@ -110,14 +128,15 @@ export function App() {
       <Suspense fallback={<p className="py-10 text-center text-zinc-500">Loading…</p>}>
       <main inert={overlay !== null} className="mx-auto max-w-md px-3 pt-[max(0.5rem,env(safe-area-inset-top))] pb-28">
         {screen === 'today' && (
-          <Today date={date} today={today} targets={settings.targets}
+          <Today date={date} today={today} targets={settings.targets} profile={settings.profile}
             onDate={(d) => setPicked(d >= today ? null : d)}
             onLog={(meal) => open({ type: 'log', meal })}
             onEdit={(entry) => open({ type: 'edit', entry })}
-            onSettings={() => go('settings')} />
+            onSettings={() => go('settings')}
+            onActivity={(tab = 'steps') => openHealth(tab)} />
         )}
         {screen === 'insights' && <Insights today={today} targets={settings.targets} profile={settings.profile} onDay={(d) => { setPicked(d >= today ? null : d); go('today') }} onSettings={() => go('settings')} />}
-        {screen === 'trackers' && <Trackers />}
+        {screen === 'trackers' && <Trackers key={healthTab} profile={settings.profile} initialTab={healthTab} />}
         {screen === 'settings' && <SettingsScreen settings={settings} userKey={userKey} onUserKey={setUserKey} onBack={() => go('today')} />}
       </main>
       </Suspense>
@@ -135,6 +154,41 @@ export function App() {
           {nav('trackers', 'Health', HeartPulse)}
         </div>
       </nav>
+
+      {pendingSync && (
+        <div role="alertdialog" aria-label="Confirm step sync" className="fixed inset-x-3 bottom-24 z-50 mx-auto max-w-md space-y-2 rounded-2xl border border-accent bg-card p-4 shadow-2xl">
+          <p className="text-sm font-bold">
+            Sync {pendingSync.steps.toLocaleString('en-IN')} steps?
+          </p>
+          <p className="text-xs text-zinc-400">
+            Source: {SOURCE_META[pendingSync.source].label} · Date: {pendingSync.date}
+          </p>
+          <div className="grid grid-cols-2 gap-2">
+            <button type="button" className="btn btn-ghost" onClick={() => setPendingSync(null)}>Cancel</button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => {
+                const payload = pendingSync
+                setPendingSync(null)
+                void replaceDaySteps(payload.date, payload.steps, payload.source, {
+                  distanceKm: payload.distanceKm,
+                  calories: payload.calories,
+                  note: `Synced via ${SOURCE_META[payload.source].label}`,
+                }).then(() => {
+                  const appId: ConnectedAppId = payload.source === 'apple_health' || payload.source === 'google_fit' || payload.source === 'health_connect'
+                    ? payload.source
+                    : 'csv'
+                  recordConnectedAppSync(appId, { importedDays: 1, totalSteps: payload.steps, mode: 'shortcut' })
+                  setToast(`Synced ${payload.steps.toLocaleString('en-IN')} steps`)
+                })
+              }}
+            >
+              Save steps
+            </button>
+          </div>
+        </div>
+      )}
 
       {toast && (
         <p role="status" className="fixed inset-x-0 bottom-24 z-40 mx-auto w-fit rounded-full bg-zinc-100 px-4 py-2 text-sm font-semibold text-black">

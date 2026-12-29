@@ -4,6 +4,7 @@ import { ChevronLeft, ChevronRight, Settings as Gear } from 'lucide-react'
 import { History } from '../components/History.tsx'
 import { WeekBars, WeightTrend } from '../components/charts.tsx'
 import { adherence } from '../lib/adherence.ts'
+import { aggregateStepsByDay, effectiveStrideCm, getStepGoal } from '../lib/activity.ts'
 import { addDays, dateKey, fmtDay, parseKey } from '../lib/date.ts'
 import { toKg, toUnit, weightUnit } from '../lib/units.ts'
 import { fiberGoal } from '../lib/prefs.ts'
@@ -30,6 +31,7 @@ export function Insights({ today, targets, profile, onDay, onSettings }: {
       days: new Map([...byDay].map(([d, list]) => [d, sum(list)])),
       goals: new Map((await db.dayGoals.toArray()).map((g) => [g.date, g])),
       water: new Map((await db.water.toArray()).map((w) => [w.date, w.ml])),
+      stepLogs: await db.stepLogs.toArray(),
     }
   }, [])
   const weights = useLiveQuery(() => db.weights.orderBy('date').toArray(), []) ?? []
@@ -41,6 +43,10 @@ export function Insights({ today, targets, profile, onDay, onSettings }: {
   const kcal = avg(meals.map((m) => m.calories))
   const protein = avg(meals.map((m) => m.proteinG))
   const waterDays = period.map((d) => data.water.get(d) ?? 0).filter(Boolean)
+  const stepGoal = getStepGoal()
+  const strideCm = effectiveStrideCm(profile.heightCm, profile.sex)
+  const stepsByDay = aggregateStepsByDay(data.stepLogs, profile.weightKg, strideCm)
+  const stepPoints = period.map((d) => ({ date: d, value: stepsByDay.get(d)?.steps ?? 0, target: stepGoal }))
 
   // Streak: consecutive logged days. Today not being logged yet doesn't break it.
   let best = 0, run = 0, prev = ''
@@ -105,6 +111,7 @@ export function Insights({ today, targets, profile, onDay, onSettings }: {
       </div>
       <WeekBars key={`c${range}`} title={`Calories · ${range} days`} unit="kcal" color="bg-accent" data={points('calories')} />
       <WeekBars key={`p${range}`} title={`Protein · ${range} days`} unit="g" color="bg-protein" data={points('proteinG')} />
+      <WeekBars key={`st${range}`} title={`Steps · ${range} days`} unit="steps" color="bg-info" data={stepPoints} />
 
       {(() => {
         const week = Array.from({ length: 7 }, (_, i) => addDays(today, i - 6)).filter((d) => data.days.has(d))

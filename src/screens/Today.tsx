@@ -1,15 +1,25 @@
 import { useEffect, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { ChevronLeft, ChevronRight, Droplet, Plus, Settings as Gear, Trash2 } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Droplet, Footprints, Plus, Settings as Gear, Trash2 } from 'lucide-react'
 import { MEALS, type Meal } from '../../shared/schema.ts'
 import { fiberGoal, mealName } from '../lib/prefs.ts'
+import {
+  effectiveStrideCm,
+  estimateStepCalories,
+  formatDistance,
+  getDistanceUnit,
+  getStepGoal,
+  isStepBurnEnabled,
+  stepsToKm,
+} from '../lib/activity.ts'
+import type { HealthTab } from '../components/Trackers.tsx'
 import { DayScore, Usual } from '../components/Smart.tsx'
 import { CountUp } from '../components/CountUp.tsx'
 import { WeekStrip } from '../components/WeekStrip.tsx'
 import { Coach, Templates } from '../components/Extras.tsx'
 import { addEntries, addWater, db, type Entry } from '../lib/db.ts'
 import { addDays, dayTitle } from '../lib/date.ts'
-import type { Targets } from '../lib/goals.ts'
+import type { Profile, Targets } from '../lib/goals.ts'
 import { displayQty, displayUnit, round, sum, totals } from '../lib/nutrition.ts'
 
 function Ring({ consumed, target, protein, carbs, fat }: { consumed: number; target: number; protein: number; carbs: number; fat: number }) {
@@ -60,12 +70,13 @@ function Bar({ label, value, target, color }: { label: string; value: number; ta
   )
 }
 
-export function Today({ date, today, targets, onDate, onLog, onEdit, onSettings }: {
-  date: string; today: string; targets: Targets
-  onDate: (d: string) => void; onLog: (m: Meal) => void; onEdit: (e: Entry) => void; onSettings: () => void
+export function Today({ date, today, targets, profile, onDate, onLog, onEdit, onSettings, onActivity }: {
+  date: string; today: string; targets: Targets; profile: Profile
+  onDate: (d: string) => void; onLog: (m: Meal) => void; onEdit: (e: Entry) => void; onSettings: () => void; onActivity: (tab?: HealthTab) => void
 }) {
   const entries = useLiveQuery(() => db.entries.where('date').equals(date).sortBy('createdAt'), [date])
   const water = useLiveQuery(async () => (await db.water.get(date))?.ml ?? 0, [date]) ?? 0
+  const daySteps = useLiveQuery(() => db.stepLogs.where('date').equals(date).toArray(), [date]) ?? []
   const goal = useLiveQuery(() => db.dayGoals.get(date), [date])
   const before = useLiveQuery(() => db.entries.where('date').equals(addDays(date, -1)).sortBy('createdAt'), [date])
   const [removed, setRemoved] = useState<Entry | null>(null)
@@ -80,7 +91,15 @@ export function Today({ date, today, targets, onDate, onLog, onEdit, onSettings 
   // Ignore rows left over from the previous date while the query updates.
   const list = (entries ?? []).filter((e) => e.date === date)
   const total = sum(list.map(totals))
-  const calorieTarget = date !== today && goal?.date === date ? goal.calories : targets.calories
+  const stepGoal = getStepGoal()
+  const strideCm = effectiveStrideCm(profile.heightCm, profile.sex)
+  const distUnit = getDistanceUnit()
+  const stepsToday = daySteps.filter((s) => s.date === date).reduce((acc, s) => acc + s.steps, 0)
+  const distanceKm = daySteps.filter((s) => s.date === date).reduce((acc, s) => acc + (s.distanceKm ?? stepsToKm(s.steps, strideCm)), 0)
+  const activeBurn = daySteps.filter((s) => s.date === date).reduce((acc, s) => acc + (s.calories ?? estimateStepCalories(s.steps, profile.weightKg, strideCm)), 0)
+  const burnEnabled = isStepBurnEnabled()
+  const baseCalorieTarget = date !== today && goal?.date === date ? goal.calories : targets.calories
+  const calorieTarget = baseCalorieTarget + (burnEnabled ? activeBurn : 0)
 
   if (!entries) {
     return (
@@ -109,7 +128,10 @@ export function Today({ date, today, targets, onDate, onLog, onEdit, onSettings 
           <Bar label="Carbs" value={total.carbsG} target={targets.carbsG} color="#c98500" />
           <Bar label="Fat" value={total.fatG} target={targets.fatG} color="#ec4899" />
         </div>
-        <p className="mt-2 text-center text-xs text-zinc-500 tabular-nums">Fiber {round(total.fiberG)} / {fiberGoal()} g</p>
+        <p className="mt-2 text-center text-xs text-zinc-500 tabular-nums">
+          Fiber {round(total.fiberG)} / {fiberGoal()} g
+          {burnEnabled && activeBurn > 0 ? ` · +${activeBurn} kcal walking` : ''}
+        </p>
       </section>
 
       {entries && <DayScore total={total} kcalGoal={calorieTarget} proteinGoal={targets.proteinG} water={water} waterGoal={targets.waterMl} />}
@@ -139,6 +161,35 @@ export function Today({ date, today, targets, onDate, onLog, onEdit, onSettings 
         <button type="button" className="btn btn-ghost !px-2.5" aria-label={`Remove ${cup} ml`} disabled={!water} onClick={() => void addWater(date, -cup)}>−{cup}</button>
         <button type="button" className="btn btn-ghost !px-2.5" disabled={water >= 6_000} onClick={() => { navigator.vibrate?.(10); void addWater(date, cup) }}>+{cup}ml</button>
         <button type="button" className="btn btn-ghost !px-2.5" disabled={water >= 6_000} onClick={() => void addWater(date, cup * 2)}>+{cup * 2}ml</button>
+        </div>
+      </section>
+
+      <section className="card !p-3" aria-label="Steps and activity">
+        <div className="mb-2 flex items-center gap-2">
+          <Footprints className="shrink-0 text-accent" size={20} />
+          <button
+            type="button"
+            className="min-h-9 whitespace-nowrap rounded-lg px-1 text-left text-sm font-bold tabular-nums active:bg-raised"
+            onClick={() => onActivity('steps')}
+          >
+            {stepsToday.toLocaleString('en-IN')}<span className="font-normal text-zinc-500"> / {stepGoal.toLocaleString('en-IN')} steps</span>
+          </button>
+          <button
+            type="button"
+            className="btn btn-ghost ml-auto min-h-9 !px-3 text-xs"
+            onClick={() => onActivity('walk')}
+          >
+            Walk
+          </button>
+        </div>
+        <div className="mb-1.5 h-1.5 overflow-hidden rounded-full bg-raised" role="progressbar" aria-label="Daily step goal" aria-valuemin={0} aria-valuemax={stepGoal} aria-valuenow={Math.min(stepGoal, stepsToday)}>
+          <div className="h-full rounded-full bg-accent transition-[width] duration-300" style={{ width: `${Math.min(100, (stepsToday / (stepGoal || 1)) * 100)}%` }} />
+        </div>
+        <div className="flex items-center justify-between text-xs text-zinc-400 tabular-nums">
+          <span>{formatDistance(distanceKm, distUnit)} · {activeBurn} kcal burned</span>
+          <button type="button" className="font-medium text-accent" onClick={() => onActivity('apps')}>
+            Sync app
+          </button>
         </div>
       </section>
 

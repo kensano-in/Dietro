@@ -17,10 +17,14 @@ describe('backup', () => {
     expect(r.barcodes).toBeUndefined()
     expect(r.settings.targets.waterMl).toBe(6000)
   })
-  it('keeps barcodes and preferences', () => {
+  it('keeps barcodes, step logs, walk sessions, and preferences', () => {
     const barcodes = [{ code: '8901234567890', name: 'Curd', per100: { calories: 60, proteinG: 3, carbsG: 4, fatG: 3, fiberG: 0 } }]
-    const r = BackupSchema.parse({ ...old, barcodes, prefs: { cup: '300' } })
+    const stepLogs = [{ id: 's1', date: '2026-12-29', steps: 8200, source: 'google_fit' as const, createdAt: 1000 }]
+    const walkSessions = [{ id: 'w1', date: '2026-12-29', startedAt: 1000, endedAt: 2800000, durationSec: 2799, steps: 4200, distanceKm: 3.1, calories: 130, avgCadence: 90, source: 'walk_sensor' as const }]
+    const r = BackupSchema.parse({ ...old, barcodes, stepLogs, walkSessions, prefs: { cup: '300', stepGoal: '10000' } })
     expect(r.barcodes).toEqual(barcodes)
-    expect(r.prefs).toEqual({ cup: '300' })
+    expect(r.stepLogs).toEqual(stepLogs)
+    expect(r.walkSessions).toEqual(walkSessions)
+    expect(r.prefs).toEqual({ cup: '300', stepGoal: '10000' })
   })
 })

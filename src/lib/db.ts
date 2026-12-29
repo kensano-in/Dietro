@@ -5,6 +5,16 @@ import { PROVIDER_IDS } from '../../shared/providers.ts'
 import { ProfileSchema, TargetsSchema, type Profile, type Targets } from './goals.ts'
 import type { Portion } from './nutrition.ts'
 import { dateKey } from './date.ts'
+import {
+  STEP_SOURCES,
+  removeLegacyStepTrackers,
+  stepsFromLegacyTrackers,
+  type StepLog,
+  type StepSource,
+  type WalkSession,
+} from './activity.ts'
+
+export type { StepLog, StepSource, WalkSession }
 
 export interface Entry extends Portion { id: string; date: string; meal: Meal; createdAt: number }
 export interface Food extends Portion { id: string; uses: number; lastUsed: number }
@@ -24,6 +34,8 @@ export const db = new Dexie('thali') as Dexie & {
   dayGoals: EntityTable<DayGoal, 'date'>
   settings: EntityTable<Settings, 'id'>
   barcodes: EntityTable<BarcodeFood, 'code'>
+  stepLogs: EntityTable<StepLog, 'id'>
+  walkSessions: EntityTable<WalkSession, 'id'>
 }
 db.version(1).stores({
   entries: 'id, date, [date+meal]',
@@ -35,6 +47,11 @@ db.version(1).stores({
 })
 
 db.version(2).stores({ barcodes: 'code' })
+
+db.version(3).stores({
+  stepLogs: 'id, date, source',
+  walkSessions: 'id, date, startedAt',
+})
 
 export const defaultAi = (): AiSettings => ({ provider: 'gemini', textModel: '', visionModel: '', accessCode: '' })
 export const uid = () =>
@@ -76,6 +93,108 @@ export async function saveGoals(profile: Profile, targets: Targets) {
   })
 }
 
+export async function addStepLog(log: Omit<StepLog, 'id' | 'createdAt'>) {
+  await db.stepLogs.add({
+    ...log,
+    steps: Math.min(200_000, Math.max(1, Math.round(log.steps))),
+    id: uid(),
+    createdAt: Date.now(),
+  })
+}
+
+export async function replaceDaySteps(
+  date: string,
+  steps: number,
+  source: StepSource,
+  extra: { distanceKm?: number; activeMin?: number; calories?: number; note?: string } = {},
+) {
+  await db.transaction('rw', db.stepLogs, async () => {
+    await db.stepLogs.where('date').equals(date).delete()
+    if (steps > 0) {
+      await db.stepLogs.add({
+        id: uid(),
+        date,
+        steps: Math.min(200_000, Math.round(steps)),
+        source,
+        createdAt: Date.now(),
+        ...extra,
+      })
+    }
+  })
+}
+
+export async function saveWalkSession(session: Omit<WalkSession, 'id'>) {
+  await db.transaction('rw', db.walkSessions, db.stepLogs, async () => {
+    const id = uid()
+    await db.walkSessions.add({ ...session, id })
+    if (session.steps > 0) {
+      await db.stepLogs.add({
+        id: uid(),
+        date: session.date,
+        steps: Math.round(session.steps),
+        source: session.source,
+        createdAt: session.endedAt,
+        distanceKm: session.distanceKm,
+        activeMin: Math.max(1, Math.round(session.durationSec / 60)),
+        calories: session.calories,
+        note: `Walk session (${Math.max(1, Math.round(session.durationSec / 60))} min)`,
+      })
+    }
+  })
+}
+
+/**
+ * Imports daily step totals from health app exports without duplicating days.
+ * - 'keep_higher': only updates a day if the imported total exceeds the current total.
+ * - 'replace': replaces each imported day's step logs with the imported entry.
+ */
+export async function importStepDays(
+  days: { date: string; steps: number; distanceKm?: number; calories?: number; activeMin?: number }[],
+  source: StepSource,
+  strategy: 'keep_higher' | 'replace',
+): Promise<{ savedDays: number; skippedDays: number }> {
+  let savedDays = 0
+  let skippedDays = 0
+  await db.transaction('rw', db.stepLogs, async () => {
+    const now = Date.now()
+    for (let i = 0; i < days.length; i++) {
+      const d = days[i]!
+      if (d.steps <= 0) { skippedDays += 1; continue }
+      const existing = await db.stepLogs.where('date').equals(d.date).toArray()
+      const currentTotal = existing.reduce((s, r) => s + r.steps, 0)
+      if (strategy === 'keep_higher' && currentTotal >= d.steps) {
+        skippedDays += 1
+        continue
+      }
+      if (existing.length > 0) await db.stepLogs.bulkDelete(existing.map((e) => e.id))
+      await db.stepLogs.add({
+        id: uid(),
+        date: d.date,
+        steps: Math.min(200_000, Math.round(d.steps)),
+        source,
+        createdAt: now + i,
+        ...(d.distanceKm !== undefined ? { distanceKm: d.distanceKm } : {}),
+        ...(d.activeMin !== undefined ? { activeMin: d.activeMin } : {}),
+        ...(d.calories !== undefined ? { calories: d.calories } : {}),
+        note: `Imported from ${source.replace(/_/g, ' ')}`,
+      })
+      savedDays += 1
+    }
+  })
+  return { savedDays, skippedDays }
+}
+
+/** Moves legacy localStorage `trackers` step items into IndexedDB once. */
+export async function migrateLegacyStepLogs() {
+  const legacy = stepsFromLegacyTrackers()
+  if (!legacy.length) return 0
+  await db.transaction('rw', db.stepLogs, async () => {
+    await db.stepLogs.bulkPut(legacy)
+  })
+  removeLegacyStepTrackers()
+  return legacy.length
+}
+
 // ---------- Backup ----------
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
 const amount = z.number().finite().min(0).max(100_000)
@@ -89,7 +208,12 @@ const portion = {
   confidence: z.enum(['high', 'medium', 'estimated']),
   custom: z.boolean().optional(),
 }
-const PREF_KEYS = ['cup', 'fiberGoal', 'templates', 'veg', 'coachLang', 'wUnit', 'hUnit', 'trackers', 'habits', 'fastStart', 'fastGoal', 'coachChat', 'habitList', 'reminders', 'theme', 'accent', ...MEALS.map((m) => `meal-${m}`)]
+const PREF_KEYS = [
+  'cup', 'fiberGoal', 'templates', 'veg', 'coachLang', 'wUnit', 'hUnit', 'dUnit',
+  'stepGoal', 'strideCm', 'stepBurnEnabled', 'connectedApps',
+  'trackers', 'habits', 'fastStart', 'fastGoal', 'coachChat', 'habitList', 'reminders', 'theme', 'accent',
+  ...MEALS.map((m) => `meal-${m}`),
+]
 
 export const BackupSchema = z.object({
   app: z.literal('thali'),
@@ -103,6 +227,18 @@ export const BackupSchema = z.object({
   barcodes: z.array(z.object({
     code: z.string().min(1).max(32), name: z.string().min(1).max(120),
     per100: z.object({ calories: amount, proteinG: amount, carbsG: amount, fatG: amount, fiberG: amount }),
+  })).optional(),
+  stepLogs: z.array(z.object({
+    id: z.string(), date: day, steps: z.number().int().min(1).max(200_000),
+    source: z.enum(STEP_SOURCES), createdAt: z.number(),
+    distanceKm: amount.optional(), activeMin: amount.optional(), calories: amount.optional(),
+    note: z.string().max(120).optional(),
+  })).optional(),
+  walkSessions: z.array(z.object({
+    id: z.string(), date: day, startedAt: z.number(), endedAt: z.number(),
+    durationSec: z.number().min(0).max(86_400), steps: z.number().int().min(0).max(200_000),
+    distanceKm: amount, calories: amount, avgCadence: amount,
+    source: z.enum(['walk_sensor', 'manual']),
   })).optional(),
   prefs: z.record(z.string(), z.string().max(100_000)).optional(),
   settings: z.object({
@@ -120,6 +256,8 @@ export async function exportBackup(): Promise<Backup> {
     entries: await db.entries.toArray(), foods: await db.foods.toArray(), water: await db.water.toArray(),
     weights: await db.weights.toArray(), dayGoals: await db.dayGoals.toArray(),
     barcodes: await db.barcodes.toArray(),
+    stepLogs: await db.stepLogs.toArray(),
+    walkSessions: await db.walkSessions.toArray(),
     prefs: Object.fromEntries(PREF_KEYS.flatMap((k) => { const v = localStorage.getItem(k); return v ? [[k, v]] : [] })),
     settings: s, // the schema strips the access code
   })
@@ -136,6 +274,8 @@ export async function importBackup(backup: Backup) {
     await db.weights.bulkPut(backup.weights)
     await db.dayGoals.bulkPut(backup.dayGoals)
     await db.barcodes.bulkPut(backup.barcodes ?? []) // merged: packets already on this phone stay
+    await db.stepLogs.bulkPut(backup.stepLogs ?? [])
+    await db.walkSessions.bulkPut(backup.walkSessions ?? [])
     await db.settings.put({ id: 'main', ...backup.settings, ai: { ...backup.settings.ai, accessCode } })
   })
   // Only after the data is safely written. Unknown keys are ignored.
