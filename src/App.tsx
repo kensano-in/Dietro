@@ -1,16 +1,16 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { BarChart3, HeartPulse, House, Sparkles } from 'lucide-react'
 import type { Meal } from '../shared/schema.ts'
 import { db, saveGoals, type Entry } from './lib/db.ts'
 import { useToday } from './lib/useToday.ts'
 import { EditSheet } from './components/EditSheet.tsx'
-import { LogSheet } from './components/LogSheet.tsx'
+const LogSheet = lazy(() => import('./components/LogSheet.tsx').then(m => ({ default: m.LogSheet })))
 import { ErrorBoundary } from './components/ErrorBoundary.tsx'
-import { Onboarding } from './screens/Onboarding.tsx'
-import { Trackers } from './components/Trackers.tsx'
-import { Insights } from './screens/Insights.tsx'
-import { SettingsScreen } from './screens/SettingsScreen.tsx'
+const Onboarding = lazy(() => import('./screens/Onboarding.tsx').then(m => ({ default: m.Onboarding })))
+const Trackers = lazy(() => import('./components/Trackers.tsx').then(m => ({ default: m.Trackers })))
+const Insights = lazy(() => import('./screens/Insights.tsx').then(m => ({ default: m.Insights })))
+const SettingsScreen = lazy(() => import('./screens/SettingsScreen.tsx').then(m => ({ default: m.SettingsScreen })))
 import { Today } from './screens/Today.tsx'
 
 type Screen = 'today' | 'insights' | 'settings' | 'trackers'
@@ -92,10 +92,10 @@ export function App() {
   if (settings === undefined) return <p className="grid h-dvh place-content-center text-zinc-500">Loading…</p>
 
   if (settings === null) {
-    return <Onboarding onSave={async (p, t) => {
+    return <Suspense fallback={<p className="grid h-dvh place-content-center text-zinc-500">Loading…</p>}><Onboarding onSave={async (p, t) => {
       await saveGoals(p, t)
       void navigator.storage?.persist?.()
-    }} />
+    }} /></Suspense>
   }
 
   const nav = (id: Screen, label: string, Icon: typeof House) => (
@@ -107,6 +107,7 @@ export function App() {
 
   return (
     <>
+      <Suspense fallback={<p className="py-10 text-center text-zinc-500">Loading…</p>}>
       <main inert={overlay !== null} className="mx-auto max-w-md px-3 pt-[max(0.5rem,env(safe-area-inset-top))] pb-28">
         {screen === 'today' && (
           <Today date={date} today={today} targets={settings.targets}
@@ -119,6 +120,7 @@ export function App() {
         {screen === 'trackers' && <Trackers />}
         {screen === 'settings' && <SettingsScreen settings={settings} userKey={userKey} onUserKey={setUserKey} onBack={() => go('today')} />}
       </main>
+      </Suspense>
 
       <nav aria-label="Main" hidden={screen === 'settings'} inert={overlay !== null}
         className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-black pb-[env(safe-area-inset-bottom)]">
@@ -140,6 +142,7 @@ export function App() {
         </p>
       )}
 
+      <Suspense fallback={null}>
       <ErrorBoundary onClose={close}>
       {overlay?.type === 'log' && (
         <LogSheet date={screen === 'today' ? date : today} initialMeal={overlay.meal} ai={settings.ai} userKey={userKey}
@@ -148,6 +151,7 @@ export function App() {
       )}
       {overlay?.type === 'edit' && <EditSheet entry={overlay.entry} onClose={close} />}
       </ErrorBoundary>
+      </Suspense>
     </>
   )
 }
