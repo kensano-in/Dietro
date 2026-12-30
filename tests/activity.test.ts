@@ -11,7 +11,13 @@ import {
   stepsToKm,
   type StepLog,
 } from '../src/lib/activity.ts'
-import { exportStepsToCsv, parseActivityExport, parseSyncUrl } from '../src/lib/activityImport.ts'
+import {
+  buildSyncUrlTemplate,
+  exportStepsToCsv,
+  isPreviewOrigin,
+  parseActivityExport,
+  parseSyncUrl,
+} from '../src/lib/activityImport.ts'
 
 describe('activity math', () => {
   it('estimates stride, distance, active minutes, and calories conservatively', () => {
@@ -144,7 +150,23 @@ describe('activityImport parsers', () => {
     expect(res.days).toEqual([{ date: '2026-12-28', steps: 8050 }])
   })
 
-  it('parses and validates 1-tap sync URLs and escapes exported CSV notes', () => {
+  it('parses and validates 1-tap sync URLs (new and legacy) and escapes exported CSV notes', () => {
+    expect(parseSyncUrl('?sync_source=health_connect&steps=9250&date=2026-12-29')).toEqual({
+      steps: 9250,
+      date: '2026-12-29',
+      source: 'health_connect',
+      distanceKm: undefined,
+      calories: undefined,
+    })
+    expect(parseSyncUrl('?sync_source=apple_health&steps=999999')).toBeNull()
+    expect(buildSyncUrlTemplate('https://dietro.app/', 'apple_health')).toBe(
+      'https://dietro.app/?sync_source=apple_health&steps={{steps}}&date=YYYY-MM-DD',
+    )
+    expect(isPreviewOrigin('http://localhost:3000')).toBe(true)
+    expect(isPreviewOrigin('https://ais-dev-demo.asia-northeast1.run.app')).toBe(true)
+    expect(isPreviewOrigin('https://demo.usercontent.goog')).toBe(true)
+    expect(isPreviewOrigin('https://dietro.app')).toBe(false)
+
     expect(parseSyncUrl('?syncSteps=8420&date=2026-12-29&source=apple_health')).toEqual({
       steps: 8420,
       date: '2026-12-29',

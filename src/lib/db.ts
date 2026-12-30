@@ -13,8 +13,14 @@ import {
   type StepSource,
   type WalkSession,
 } from './activity.ts'
+import type {
+  ExerciseDef,
+  ExerciseNote,
+  WorkoutRoutine,
+  WorkoutSession,
+} from './workoutData.ts'
 
-export type { StepLog, StepSource, WalkSession }
+export type { ExerciseDef, ExerciseNote, StepLog, StepSource, WalkSession, WorkoutRoutine, WorkoutSession }
 
 export interface Entry extends Portion { id: string; date: string; meal: Meal; createdAt: number }
 export interface Food extends Portion { id: string; uses: number; lastUsed: number }
@@ -36,6 +42,10 @@ export const db = new Dexie('thali') as Dexie & {
   barcodes: EntityTable<BarcodeFood, 'code'>
   stepLogs: EntityTable<StepLog, 'id'>
   walkSessions: EntityTable<WalkSession, 'id'>
+  workoutRoutines: EntityTable<WorkoutRoutine, 'id'>
+  workoutSessions: EntityTable<WorkoutSession, 'id'>
+  customExercises: EntityTable<ExerciseDef, 'id'>
+  exerciseNotes: EntityTable<ExerciseNote, 'exerciseId'>
 }
 db.version(1).stores({
   entries: 'id, date, [date+meal]',
@@ -51,6 +61,17 @@ db.version(2).stores({ barcodes: 'code' })
 db.version(3).stores({
   stepLogs: 'id, date, source',
   walkSessions: 'id, date, startedAt',
+})
+
+db.version(4).stores({
+  stepLogs: 'id, date, source, createdAt',
+})
+
+db.version(5).stores({
+  workoutRoutines: 'id, source, updatedAt',
+  workoutSessions: 'id, startedAt, routineId',
+  customExercises: 'id, name, primaryMuscle, equipment',
+  exerciseNotes: 'exerciseId, updatedAt',
 })
 
 export const defaultAi = (): AiSettings => ({ provider: 'gemini', textModel: '', visionModel: '', accessCode: '' })
@@ -211,6 +232,7 @@ const portion = {
 const PREF_KEYS = [
   'cup', 'fiberGoal', 'templates', 'veg', 'coachLang', 'wUnit', 'hUnit', 'dUnit',
   'stepGoal', 'strideCm', 'stepBurnEnabled', 'connectedApps',
+  'workoutProgram', 'workoutWeightUnit',
   'trackers', 'habits', 'fastStart', 'fastGoal', 'coachChat', 'habitList', 'reminders', 'theme', 'accent',
   ...MEALS.map((m) => `meal-${m}`),
 ]

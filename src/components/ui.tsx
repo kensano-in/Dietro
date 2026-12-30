@@ -1,5 +1,6 @@
 import { useId, useState, type ReactNode } from 'react'
-import { X } from 'lucide-react'
+import { Clock, X } from 'lucide-react'
+import { formatTime12h } from '../lib/app.ts'
 
 export function Segmented<T extends string>({ label, options, value, onChange }: {
   label: string; options: readonly { id: T; label: string }[]; value: T; onChange: (v: T) => void
@@ -8,7 +9,7 @@ export function Segmented<T extends string>({ label, options, value, onChange }:
     <div role="group" aria-label={label} className="flex gap-1 rounded-2xl bg-card p-1">
       {options.map((o) => (
         <button key={o.id} type="button" aria-pressed={value === o.id} onClick={() => onChange(o.id)}
-          className={`min-h-10 min-w-0 flex-1 rounded-xl px-1 text-sm font-semibold ${value === o.id ? 'bg-raised text-white' : 'text-zinc-500'}`}>
+          className={`min-h-10 min-w-0 flex-1 whitespace-nowrap rounded-xl px-1 text-sm font-semibold transition-colors ${value === o.id ? 'bg-raised text-white' : 'text-zinc-500'}`}>
           {o.label}
         </button>
       ))}
@@ -40,6 +41,65 @@ export function NumberInput({ value, onChange, label, className = 'field', step 
         const n = Number(e.target.value)
         if (e.target.value !== '' && Number.isFinite(n)) onChange(n)
       }} />
+  )
+}
+
+/** Accessible OLED-dark toggle switch replacing raw native checkboxes. */
+export function ToggleSwitch({
+  checked,
+  onChange,
+  label,
+  disabled = false,
+}: {
+  checked: boolean
+  onChange: (next: boolean) => void
+  label: string
+  disabled?: boolean
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-40 ${
+        checked ? 'border-emerald-500 bg-emerald-500' : 'border-zinc-700 bg-zinc-800'
+      }`}
+    >
+      <span
+        aria-hidden="true"
+        className={`inline-block size-4 rounded-full bg-white shadow transition-transform ${
+          checked ? 'translate-x-6' : 'translate-x-1'
+        }`}
+      />
+    </button>
+  )
+}
+
+/** Custom dark time pill backed by a native time input so AM/PM never clips on narrow phones. */
+export function TimePill({
+  value,
+  onChange,
+  label,
+}: {
+  value: string
+  onChange: (next: string) => void
+  label: string
+}) {
+  return (
+    <div className="relative inline-flex min-h-10 min-w-[106px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-zinc-700/70 bg-zinc-900 px-3 text-xs font-semibold text-zinc-100 tabular-nums transition-colors focus-within:border-emerald-500 hover:bg-zinc-800">
+      <span className="whitespace-nowrap">{formatTime12h(value)}</span>
+      <Clock size={13} className="shrink-0 text-zinc-400" aria-hidden="true" />
+      <input
+        type="time"
+        aria-label={label}
+        value={value}
+        onChange={(e) => { if (e.target.value) onChange(e.target.value) }}
+        className="absolute inset-0 size-full cursor-pointer opacity-0"
+      />
+    </div>
   )
 }
 

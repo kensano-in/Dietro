@@ -13,6 +13,7 @@ import { MyData } from '../components/MyData.tsx'
 import { sum, totals } from '../lib/nutrition.ts'
 import { Field } from '../components/ui.tsx'
 import { GoalForm } from './GoalForm.tsx'
+import { APP_NAME, APP_SLUG } from '../lib/app.ts'
 import { useInstall } from '../lib/install.ts'
 
 export function SettingsScreen({ settings, userKey, onUserKey, onBack }: {
@@ -64,7 +65,7 @@ export function SettingsScreen({ settings, userKey, onUserKey, onBack }: {
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
-    a.download = `thali-backup-${dateKey()}.json`
+    a.download = `${APP_SLUG}-backup-${dateKey()}.json`
     a.click()
     window.setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
@@ -78,7 +79,7 @@ export function SettingsScreen({ settings, userKey, onUserKey, onBack }: {
     const url = URL.createObjectURL(new Blob([['date,meal,food,servings,unit,kcal,protein,carbs,fat,fiber', ...rows].join('\n')], { type: 'text/csv' }))
     const a = document.createElement('a')
     a.href = url
-    a.download = `thali-${dateKey()}.csv`
+    a.download = `${APP_SLUG}-${dateKey()}.csv`
     a.click()
     window.setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
@@ -98,7 +99,7 @@ export function SettingsScreen({ settings, userKey, onUserKey, onBack }: {
       if (file.size > 20_000_000) throw new Error('too big')
       setPending(BackupSchema.parse(JSON.parse(await file.text())))
     } catch {
-      setStatus('That isn’t a valid Thali backup. Nothing was changed.')
+      setStatus(`That isn’t a valid ${APP_NAME} backup. Nothing was changed.`)
     }
   }
 

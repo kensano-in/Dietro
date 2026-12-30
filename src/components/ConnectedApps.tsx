@@ -2,15 +2,21 @@ import { useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import {
   Activity,
+  AlertTriangle,
   Check,
+  ChevronDown,
   Copy,
   Download,
+  FileSpreadsheet,
+  Heart,
   HeartPulse,
   Info,
   Link2,
+  Route,
   Smartphone,
   Upload,
   Watch,
+  type LucideIcon,
 } from 'lucide-react'
 import {
   clearConnectedApp,
@@ -19,9 +25,11 @@ import {
   type ConnectedAppId,
   type ConnectedAppMeta,
 } from '../lib/activity.ts'
+import { APP_NAME, APP_SLUG, formatCount } from '../lib/app.ts'
 import {
   buildSyncUrlTemplate,
   exportStepsToCsv,
+  isPreviewOrigin,
   parseActivityExport,
   type ActivityImportResult,
 } from '../lib/activityImport.ts'
@@ -32,10 +40,10 @@ interface AppDef {
   id: ConnectedAppId
   name: string
   platform: string
-  badge: string
+  icon: LucideIcon
   color: string
   formats: string
-  howTo: string
+  steps: string[]
 }
 
 const APPS: AppDef[] = [
@@ -43,75 +51,128 @@ const APPS: AppDef[] = [
     id: 'google_fit',
     name: 'Google Fit',
     platform: 'Android / Takeout',
-    badge: 'GF',
+    icon: Activity,
     color: '#4285f4',
-    formats: 'Takeout JSON or Daily metrics CSV',
-    howTo: 'Export your Fit data from takeout.google.com (select "Fit"), then import Daily activity metrics CSV or step JSON here.',
+    formats: 'Takeout JSON or daily metrics CSV',
+    steps: [
+      'Open Google Takeout (takeout.google.com) and select only “Fit”.',
+      'Download the archive and locate Daily activity metrics CSV or step JSON.',
+      `Tap Import on Google Fit above to load steps privately into ${APP_NAME}.`,
+    ],
   },
   {
     id: 'health_connect',
     name: 'Health Connect',
     platform: 'Android 14+',
-    badge: 'HC',
+    icon: HeartPulse,
     color: '#3987e5',
     formats: 'CSV export or 1-tap sync link',
-    howTo: 'Google’s replacement for Google Fit. Export steps CSV via Health Connect / bridge app, or trigger the 1-tap sync link from Tasker or MacroDroid.',
+    steps: [
+      'Export daily steps as CSV from Health Connect or a companion exporter app.',
+      'Or automate daily syncing using the Health Connect template in the 1-Tap sync section below.',
+    ],
   },
   {
     id: 'apple_health',
     name: 'Apple Health',
     platform: 'iPhone / Apple Watch',
-    badge: 'AH',
+    icon: Heart,
     color: '#f43f5e',
     formats: 'export.xml or iOS Shortcut',
-    howTo: 'In Health app → Profile → Export All Health Data (upload export.xml), or use the 1-tap iOS Shortcut URL below to sync today’s steps daily.',
+    steps: [
+      'Open Apple Health → tap your profile photo → Export All Health Data.',
+      'Unzip the archive and pick export.xml using the Import button above.',
+      'For daily automatic syncing, use the iOS Shortcuts template below.',
+    ],
   },
   {
     id: 'samsung_health',
     name: 'Samsung Health',
     platform: 'Galaxy Phone / Watch',
-    badge: 'SH',
+    icon: Smartphone,
     color: '#22c55e',
     formats: 'Step count CSV export',
-    howTo: 'In Samsung Health → Settings → Download personal data, then pick the step_count or pedometer_day_summary CSV file.',
+    steps: [
+      'Open Samsung Health → Settings → Download personal data.',
+      'Pick the pedometer_day_summary or step_count CSV file from the export folder.',
+    ],
   },
   {
     id: 'fitbit',
     name: 'Fitbit',
     platform: 'Fitbit / Pixel Watch',
-    badge: 'FB',
+    icon: Watch,
     color: '#00b0b9',
     formats: 'Steps CSV or JSON export',
-    howTo: 'Export your activity history from Google Takeout (Fitbit) or your Fitbit account as CSV/JSON and import it here.',
+    steps: [
+      'Request your Fitbit archive via Google Takeout or your Fitbit account privacy settings.',
+      'Upload the exported daily steps CSV or JSON file here.',
+    ],
   },
   {
     id: 'garmin',
     name: 'Garmin Connect',
     platform: 'Garmin Watch',
-    badge: 'GC',
+    icon: Watch,
     color: '#007cc3',
     formats: 'Steps CSV or JSON export',
-    howTo: 'Export daily steps from Garmin Connect web (Reports → Steps → Export CSV) and upload it directly here.',
+    steps: [
+      'Sign in to Garmin Connect on the web → Reports → Steps.',
+      'Choose Export CSV and select the downloaded file above.',
+    ],
   },
   {
     id: 'strava',
     name: 'Strava',
     platform: 'Walk & Run',
-    badge: 'ST',
+    icon: Route,
     color: '#fc4c02',
     formats: 'Activity CSV or JSON',
-    howTo: 'Upload any activity CSV/JSON containing date and step count columns.',
+    steps: [
+      'Export your Strava activities CSV from Settings → My Account → Download or Delete Your Account.',
+      'Upload any CSV or JSON that includes date and step counts.',
+    ],
   },
   {
     id: 'csv',
     name: 'CSV / JSON file',
     platform: 'Any app',
-    badge: 'CSV',
+    icon: FileSpreadsheet,
     color: '#c98500',
-    formats: 'date,steps[,distance,calories]',
-    howTo: 'Import any simple CSV with columns like Date,Steps or JSON array [{ "date": "2026-12-29", "steps": 8500 }].',
+    formats: 'Any CSV or JSON with date & steps',
+    steps: [
+      'Prepare a CSV with headers like Date,Steps (optional: Distance, Calories, Active minutes).',
+      'Or provide a JSON array of objects containing date and steps.',
+    ],
   },
 ]
+
+const SYNC_GUIDES: Record<'health_connect' | 'apple_health' | 'google_fit', { title: string; steps: string[] }> = {
+  health_connect: {
+    title: 'Android Tasker / MacroDroid setup',
+    steps: [
+      'Read today’s total steps from Health Connect in Tasker or MacroDroid.',
+      `Replace {{steps}} with the step variable and YYYY-MM-DD with today’s date in the link above.`,
+      `Open the URL to launch ${APP_NAME} and confirm saving in one tap.`,
+    ],
+  },
+  apple_health: {
+    title: 'iOS Shortcuts setup',
+    steps: [
+      'In Shortcuts, add “Find Health Samples” (Type: Steps, Start Date: Today).',
+      'Add “Calculate Statistics” set to Sum, then format the result as a whole number.',
+      `Add “Open URLs” with the link above, replacing {{steps}} and YYYY-MM-DD with the Shortcut variables.`,
+    ],
+  },
+  google_fit: {
+    title: 'Google Fit sync options',
+    steps: [
+      'Google Fit’s REST API is transitioning to Health Connect; direct cloud tokens are no longer available for new web apps.',
+      'Use a bridge app (or Health Connect sync) to read today’s steps and open the template link above.',
+      'For full history, export Daily activity metrics CSV from Google Takeout and import it above.',
+    ],
+  },
+}
 
 const MAX_IMPORT_BYTES = 40_000_000
 
@@ -120,16 +181,23 @@ export function ConnectedApps({ onImported }: { onImported?: () => void }) {
   const fileRef = useRef<HTMLInputElement>(null)
   const [apps, setApps] = useState<Partial<Record<ConnectedAppId, ConnectedAppMeta>>>(loadConnectedApps)
   const [selectedApp, setSelectedApp] = useState<ConnectedAppId>('google_fit')
+  const [guideOpen, setGuideOpen] = useState(false)
   const [preview, setPreview] = useState<{ result: ActivityImportResult; appId: ConnectedAppId } | null>(null)
   const [strategy, setStrategy] = useState<'keep_higher' | 'replace'>('keep_higher')
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState('')
   const [error, setError] = useState('')
-  const [shortcutSource, setShortcutSource] = useState<'apple_health' | 'health_connect' | 'google_fit'>('health_connect')
+  const [shortcutSource, setShortcutSource] = useState<'health_connect' | 'apple_health' | 'google_fit'>('health_connect')
+  const [customDomain, setCustomDomain] = useState('')
   const [copied, setCopied] = useState(false)
 
-  const origin = typeof window !== 'undefined' ? window.location.origin : 'https://your-thali-app.vercel.app'
-  const syncTemplate = buildSyncUrlTemplate(origin, shortcutSource)
+  const currentOrigin = typeof window !== 'undefined' ? window.location.origin : `https://your-${APP_SLUG}-app.vercel.app`
+  const previewDetected = isPreviewOrigin(currentOrigin)
+  const effectiveOrigin = customDomain.trim()
+    ? (/^https?:\/\//i.test(customDomain.trim()) ? customDomain.trim() : `https://${customDomain.trim()}`)
+    : currentOrigin
+  const syncTemplate = buildSyncUrlTemplate(effectiveOrigin, shortcutSource)
+  const activeGuide = SYNC_GUIDES[shortcutSource]
 
   function openPicker(appId: ConnectedAppId) {
     setSelectedApp(appId)
@@ -180,7 +248,7 @@ export function ConnectedApps({ onImported }: { onImported?: () => void }) {
       })
       setApps(nextApps)
       setStatus(
-        `Synced ${savedDays} day${savedDays === 1 ? '' : 's'} from ${preview.result.sourceLabel}` +
+        `Imported ${savedDays} day${savedDays === 1 ? '' : 's'} from ${preview.result.sourceLabel}` +
         (skippedDays ? ` (${skippedDays} skipped)` : '') + '.',
       )
       setPreview(null)
@@ -204,7 +272,7 @@ export function ConnectedApps({ onImported }: { onImported?: () => void }) {
     const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }))
     const a = document.createElement('a')
     a.href = url
-    a.download = `thali-steps-${dateKey()}.csv`
+    a.download = `${APP_SLUG}-steps-${dateKey()}.csv`
     a.click()
     window.setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
@@ -231,7 +299,7 @@ export function ConnectedApps({ onImported }: { onImported?: () => void }) {
           <div className="space-y-1 text-xs text-zinc-300">
             <p className="font-semibold text-white">How app syncing works on the web</p>
             <p className="text-zinc-400">
-              Google Fit’s REST API is closed to new apps and transitioning to Health Connect / Google Health. Browsers can’t read on-device Health Connect or Apple Health directly, so Thali gives you <strong className="text-zinc-200">3 private, working options</strong>: live phone step counting, direct file import (CSV/JSON/XML), and 1-tap sync links for Shortcuts &amp; Android automation.
+              Google Fit’s REST API is closed to new apps and transitioning to Health Connect. Browsers can’t read on-device Health Connect or Apple Health directly, so {APP_NAME} gives you <strong className="text-zinc-200">3 private, working options</strong>: live phone step counting, direct file import (CSV/JSON/XML), and 1-tap sync links for Shortcuts &amp; Android automation.
             </p>
           </div>
         </div>
@@ -241,23 +309,23 @@ export function ConnectedApps({ onImported }: { onImported?: () => void }) {
         <section role="region" aria-label="Import preview" className="card space-y-3 border border-accent/40">
           <div className="flex items-center justify-between gap-2">
             <h3 className="font-bold text-accent">Ready to import</h3>
-            <span className="rounded-full bg-raised px-2 py-0.5 text-[11px] font-semibold text-zinc-300">
+            <span className="text-xs font-medium text-zinc-400">
               {preview.result.sourceLabel}
             </span>
           </div>
           <div className="grid grid-cols-3 gap-2 text-center text-xs">
             <div className="rounded-xl bg-raised p-2">
               <p className="text-zinc-500">Days</p>
-              <p className="text-base font-bold tabular-nums">{preview.result.days.length}</p>
+              <p className="text-base font-bold text-white tabular-nums">{formatCount(preview.result.days.length)}</p>
             </div>
             <div className="rounded-xl bg-raised p-2">
               <p className="text-zinc-500">Total steps</p>
-              <p className="text-base font-bold tabular-nums">{preview.result.totalSteps.toLocaleString('en-IN')}</p>
+              <p className="text-base font-bold text-white tabular-nums">{formatCount(preview.result.totalSteps)}</p>
             </div>
             <div className="rounded-xl bg-raised p-2">
               <p className="text-zinc-500">Avg / day</p>
-              <p className="text-base font-bold tabular-nums">
-                {Math.round(preview.result.totalSteps / Math.max(1, preview.result.days.length)).toLocaleString('en-IN')}
+              <p className="text-base font-bold text-white tabular-nums">
+                {formatCount(preview.result.totalSteps / Math.max(1, preview.result.days.length))}
               </p>
             </div>
           </div>
@@ -297,62 +365,72 @@ export function ConnectedApps({ onImported }: { onImported?: () => void }) {
         </section>
       )}
 
-      {status && <p role="status" className="rounded-xl bg-accent/15 px-3 py-2 text-xs font-semibold text-accent">✓ {status}</p>}
+      {status && <p role="status" className="rounded-xl bg-emerald-500/15 px-3 py-2 text-xs font-semibold text-emerald-400">✓ {status}</p>}
       {error && <p role="alert" className="rounded-xl bg-red-500/15 px-3 py-2 text-xs text-red-300">{error}</p>}
 
       <section className="space-y-2">
         <div className="flex items-center justify-between px-1">
-          <h2 className="flex items-center gap-1.5 text-sm font-bold">
-            <Watch size={16} className="text-accent" /> Connected health apps
+          <h2 className="flex items-center gap-1.5 text-sm font-bold text-white">
+            <Watch size={16} className="text-accent" /> Import from health apps
           </h2>
-          <span className="text-[11px] text-zinc-500">100% on-device</span>
+          <span className="text-[11px] text-zinc-400">100% on-device</span>
         </div>
 
         <div className="grid grid-cols-2 gap-2">
           {APPS.map((app) => {
             const meta = apps[app.id]
             const isSelected = selectedApp === app.id
+            const Icon = app.icon
             return (
               <div
                 key={app.id}
-                className={`card flex flex-col gap-2 !p-3 transition-colors ${isSelected ? 'border-accent/50' : ''}`}
+                className={`card flex h-full flex-col justify-between gap-2.5 !p-3 transition-colors ${isSelected ? 'border-accent/50' : ''}`}
+                onClick={() => setSelectedApp(app.id)}
               >
-                <div className="flex items-center gap-2">
-                  <span
-                    className="grid size-9 shrink-0 place-items-center rounded-xl text-xs font-extrabold text-white"
-                    style={{ background: app.color }}
-                    aria-hidden="true"
-                  >
-                    {app.badge}
-                  </span>
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-bold">{app.name}</p>
-                    <p className="truncate text-[10px] text-zinc-500">{app.platform}</p>
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2">
+                    <span
+                      className="grid size-9 shrink-0 place-items-center rounded-xl border border-white/10"
+                      style={{ background: `${app.color}22`, color: app.color }}
+                      aria-hidden="true"
+                    >
+                      <Icon size={18} />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-bold text-white">{app.name}</p>
+                      <p className="truncate text-[10px] text-zinc-500">{app.platform}</p>
+                    </div>
                   </div>
+                  {meta?.lastSyncedAt ? (
+                    <p className="text-[11px] leading-snug text-emerald-400">
+                      Last imported {new Date(meta.lastSyncedAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' })}
+                      {meta.importedDays ? ` · ${meta.importedDays}d` : ''}
+                    </p>
+                  ) : (
+                    <p className="text-[11px] leading-snug text-zinc-400">{app.formats}</p>
+                  )}
                 </div>
-                {meta?.lastSyncedAt ? (
-                  <p className="text-[10px] text-accent">
-                    ● Synced {new Date(meta.lastSyncedAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' })}
-                    {meta.importedDays ? ` · ${meta.importedDays}d` : ''}
-                  </p>
-                ) : (
-                  <p className="text-[10px] text-zinc-500">{app.formats}</p>
-                )}
-                <div className="mt-auto flex gap-1.5">
+                <div className="flex gap-1.5 pt-1">
                   <button
                     type="button"
                     className="btn btn-ghost min-h-9 flex-1 !px-2 text-xs"
                     disabled={busy}
-                    onClick={() => openPicker(app.id)}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      openPicker(app.id)
+                    }}
                   >
                     <Upload size={13} /> Import
                   </button>
                   {meta?.lastSyncedAt && (
                     <button
                       type="button"
-                      className="btn btn-ghost min-h-9 !px-2 text-[10px] text-zinc-400"
-                      aria-label={`Disconnect ${app.name}`}
-                      onClick={() => setApps(clearConnectedApp(app.id))}
+                      className="btn btn-ghost min-h-9 !px-2.5 text-xs text-zinc-400"
+                      aria-label={`Clear ${app.name} import record`}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        setApps(clearConnectedApp(app.id))
+                      }}
                     >
                       ×
                     </button>
@@ -363,25 +441,71 @@ export function ConnectedApps({ onImported }: { onImported?: () => void }) {
           })}
         </div>
 
-        <details className="card !p-3">
-          <summary className="flex min-h-9 items-center gap-2 text-xs font-semibold">
-            <HeartPulse size={15} className="text-accent" />
-            How to export from {activeDef.name}
-          </summary>
-          <p className="mt-2 text-xs text-zinc-400">{activeDef.howTo}</p>
-        </details>
+        <section className="card !p-3">
+          <button
+            type="button"
+            className="flex min-h-9 w-full items-center justify-between gap-2 text-left text-xs font-semibold text-white"
+            aria-expanded={guideOpen}
+            onClick={() => setGuideOpen((v) => !v)}
+          >
+            <span className="flex items-center gap-2">
+              <HeartPulse size={15} className="text-accent" />
+              Export guide: {activeDef.name}
+            </span>
+            <ChevronDown
+              size={16}
+              className={`shrink-0 text-zinc-400 transition-transform ${guideOpen ? 'rotate-180' : ''}`}
+              aria-hidden="true"
+            />
+          </button>
+          {guideOpen && (
+            <div className="mt-3 space-y-3 border-t border-line pt-3">
+              <div className="flex flex-wrap gap-1.5">
+                {APPS.map((a) => (
+                  <button
+                    key={a.id}
+                    type="button"
+                    aria-pressed={selectedApp === a.id}
+                    onClick={() => setSelectedApp(a.id)}
+                    className={`min-h-8 whitespace-nowrap rounded-lg px-2.5 text-[11px] font-medium transition-colors ${
+                      selectedApp === a.id ? 'bg-accent text-black' : 'bg-raised text-zinc-300'
+                    }`}
+                  >
+                    {a.name}
+                  </button>
+                ))}
+              </div>
+              <ol className="list-decimal space-y-1.5 pl-4 text-xs leading-relaxed text-zinc-300">
+                {activeDef.steps.map((line, idx) => (
+                  <li key={idx}>{line}</li>
+                ))}
+              </ol>
+            </div>
+          )}
+        </section>
       </section>
 
       <section className="card space-y-3">
-        <div className="flex items-center gap-2">
-          <Link2 size={18} className="text-accent" />
+        <div className="flex items-start gap-2">
+          <Link2 size={18} className="mt-0.5 shrink-0 text-accent" />
           <div>
-            <h3 className="text-sm font-bold">1-Tap automatic sync link</h3>
-            <p className="text-[11px] text-zinc-500">Works with iOS Shortcuts (Apple Health) &amp; Android Tasker / MacroDroid (Health Connect)</p>
+            <h3 className="text-sm font-bold text-white">1-Tap automatic sync link</h3>
+            <p className="text-[11px] text-zinc-400">
+              Automate daily steps from Shortcuts, Tasker, or MacroDroid
+            </p>
           </div>
         </div>
 
-        <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Shortcut source app">
+        {previewDetected && !customDomain.trim() && (
+          <div className="flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 p-2.5 text-[11px] text-amber-200">
+            <AlertTriangle size={14} className="mt-0.5 shrink-0 text-amber-400" />
+            <span>
+              Preview URL detected — deploy {APP_NAME} to your live domain before saving this link in Shortcuts/Tasker.
+            </span>
+          </div>
+        )}
+
+        <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-zinc-900 p-1" role="group" aria-label="Shortcut source app">
           {([
             ['health_connect', 'Health Connect'],
             ['apple_health', 'Apple Health'],
@@ -391,7 +515,9 @@ export function ConnectedApps({ onImported }: { onImported?: () => void }) {
               key={id}
               type="button"
               aria-pressed={shortcutSource === id}
-              className={`min-h-10 rounded-xl px-1 text-[11px] font-semibold ${shortcutSource === id ? 'bg-accent text-black' : 'bg-raised text-zinc-300'}`}
+              className={`min-h-9 whitespace-nowrap rounded-lg px-1 text-[11px] font-semibold transition-colors ${
+                shortcutSource === id ? 'bg-accent text-black' : 'text-zinc-400 hover:text-zinc-200'
+              }`}
               onClick={() => setShortcutSource(id)}
             >
               {label}
@@ -399,36 +525,48 @@ export function ConnectedApps({ onImported }: { onImported?: () => void }) {
           ))}
         </div>
 
-        <div className="flex items-center gap-2 rounded-xl border border-line bg-black/50 p-2.5">
-          <code className="min-w-0 flex-1 overflow-x-auto text-[11px] text-accent whitespace-nowrap">
+        <label className="block space-y-1">
+          <span className="text-[11px] text-zinc-400">Live domain override (optional)</span>
+          <input
+            className="field !min-h-10 text-xs"
+            type="url"
+            inputMode="url"
+            placeholder={`https://your-${APP_SLUG}-app.vercel.app`}
+            value={customDomain}
+            onChange={(e) => setCustomDomain(e.target.value)}
+          />
+        </label>
+
+        <div className="space-y-2 rounded-xl border border-line bg-black/60 p-3">
+          <code className="block break-all text-[11px] leading-relaxed text-emerald-400">
             {syncTemplate}
           </code>
           <button
             type="button"
-            className="btn btn-ghost min-h-9 shrink-0 !px-2.5 text-xs"
+            className="btn btn-ghost min-h-9 w-full text-xs"
             onClick={copyTemplate}
           >
-            {copied ? <><Check size={14} /> Copied</> : <><Copy size={14} /> Copy</>}
+            {copied ? <><Check size={14} className="text-emerald-400" /> Copied link template</> : <><Copy size={14} /> Copy link template</>}
           </button>
         </div>
 
-        <div className="space-y-1 text-[11px] text-zinc-400">
-          <p className="flex items-start gap-1.5">
-            <Smartphone size={13} className="mt-0.5 shrink-0 text-zinc-500" />
-            <span><strong className="text-zinc-200">iOS Shortcuts:</strong> Find Health Samples (Steps, Today) → Sum → Open URL with the template above.</span>
-          </p>
-          <p className="flex items-start gap-1.5">
-            <Activity size={13} className="mt-0.5 shrink-0 text-zinc-500" />
-            <span><strong className="text-zinc-200">Android:</strong> Read today’s steps via Health Connect in MacroDroid/Tasker → Browse URL to open Thali and confirm in one tap.</span>
-          </p>
+        <div className="space-y-1.5 rounded-xl bg-raised p-3 text-[11px]">
+          <p className="font-semibold text-white">{activeGuide.title}</p>
+          <ol className="list-decimal space-y-1 pl-4 text-zinc-400">
+            {activeGuide.steps.map((line, i) => (
+              <li key={i}>{line}</li>
+            ))}
+          </ol>
         </div>
       </section>
 
       <section className="card space-y-2">
         <div className="flex items-center justify-between gap-2">
           <div>
-            <h3 className="text-sm font-bold">Export your activity</h3>
-            <p className="text-[11px] text-zinc-500">{stepLogs.length} step record{stepLogs.length === 1 ? '' : 's'} saved on this device</p>
+            <h3 className="text-sm font-bold text-white">Export your activity</h3>
+            <p className="text-[11px] text-zinc-400 tabular-nums">
+              {formatCount(stepLogs.length)} step record{stepLogs.length === 1 ? '' : 's'} saved on this device
+            </p>
           </div>
           <button type="button" className="btn btn-ghost text-xs" disabled={stepLogs.length === 0} onClick={downloadCsv}>
             <Download size={15} /> CSV

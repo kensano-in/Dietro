@@ -1,0 +1,6 @@
+{
+  "name": "Thali — Calorie & Nutrition Tracker",
+  "description": "Local-first calorie and macro tracker with AI logging.",
+  "requestFramePermissions": [],
+  "capabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

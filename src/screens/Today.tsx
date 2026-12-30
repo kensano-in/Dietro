@@ -21,6 +21,7 @@ import { addEntries, addWater, db, type Entry } from '../lib/db.ts'
 import { addDays, dayTitle } from '../lib/date.ts'
 import type { Profile, Targets } from '../lib/goals.ts'
 import { displayQty, displayUnit, round, sum, totals } from '../lib/nutrition.ts'
+import { formatCount } from '../lib/app.ts'
 
 function Ring({ consumed, target, protein, carbs, fat }: { consumed: number; target: number; protein: number; carbs: number; fat: number }) {
   const r = 84
@@ -172,7 +173,7 @@ export function Today({ date, today, targets, profile, onDate, onLog, onEdit, on
             className="min-h-9 whitespace-nowrap rounded-lg px-1 text-left text-sm font-bold tabular-nums active:bg-raised"
             onClick={() => onActivity('steps')}
           >
-            {stepsToday.toLocaleString('en-IN')}<span className="font-normal text-zinc-500"> / {stepGoal.toLocaleString('en-IN')} steps</span>
+            {formatCount(stepsToday)}<span className="font-normal text-zinc-500"> / {formatCount(stepGoal)} steps</span>
           </button>
           <button
             type="button"

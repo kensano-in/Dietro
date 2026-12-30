@@ -1,41 +1,171 @@
 import { useState } from 'react'
+import { formatCount } from '../lib/app.ts'
 import { fmtDay, parseKey } from '../lib/date.ts'
 import { round } from '../lib/nutrition.ts'
 
 export interface Point { date: string; value: number; target: number }
 
-/** Single-series bars with a dashed target line. Tap a bar for its value. */
-export function WeekBars({ title, unit, data, color }: { title: string; unit: string; data: Point[]; color: string }) {
+/** Single-series bars with dashed goal line, mid-gridline, baseline, locale formatting, and tap tooltips. */
+export function WeekBars({
+  title,
+  unit,
+  data,
+  color,
+  emptyHint,
+}: {
+  title: string
+  unit: string
+  data: Point[]
+  color: string
+  emptyHint?: string
+}) {
   const [picked, setPicked] = useState<number | null>(null)
-  const max = Math.max(1, ...data.flatMap((d) => [d.value, d.target])) * 1.1
-  const i = picked ?? data.length - 1
-  const sel = data[i]
-  const logged = data.filter((d) => d.value > 0)
-  const avg = logged.length ? logged.reduce((s, d) => s + d.value, 0) / logged.length : 0
   const target = data.at(-1)?.target ?? 0
+  const maxVal = Math.max(1, ...data.flatMap((d) => [d.value, d.target]))
+  const chartMax = target > 0 ? Math.max(target * 1.15, maxVal * 1.08) : maxVal * 1.15
+  const midValue = target > 0 ? Math.round(target / 2) : Math.round(chartMax / 2)
+  const logged = data.filter((d) => d.value > 0)
+  const hasAnyData = logged.length > 0
+  const avg = hasAnyData ? logged.reduce((s, d) => s + d.value, 0) / logged.length : 0
+  const todayIdx = data.length - 1
+  const selectedIdx = picked ?? todayIdx
+  const sel = data[selectedIdx]
+  const goalPct = target > 0 ? Math.min(98, (target / chartMax) * 100) : 0
+  const midPct = midValue > 0 ? Math.min(95, (midValue / chartMax) * 100) : 0
+
   return (
-    <section className="card">
-      <div className="flex items-baseline justify-between gap-2">
-        <h2 className="font-bold">{title}</h2>
-        <p className="text-xs text-zinc-500 tabular-nums">avg {round(avg)} · goal {target} {unit}</p>
+    <section className="card space-y-2.5">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="font-bold text-white">{title}</h2>
+        <p className="text-xs text-zinc-400 tabular-nums">
+          avg {formatCount(avg)} · goal {formatCount(target)} {unit}
+        </p>
       </div>
-      <p className="mt-1 text-sm tabular-nums" aria-live="polite">
-        {sel && <><strong>{round(sel.value)} {unit}</strong> <span className="text-zinc-500">on {fmtDay(sel.date)}</span></>}
+
+      <p className="text-sm tabular-nums" aria-live="polite">
+        {sel && (
+          <>
+            <strong className="text-white">
+              {formatCount(sel.value)} {unit}
+            </strong>{' '}
+            <span className="text-zinc-400">
+              {selectedIdx === todayIdx ? 'today' : `on ${fmtDay(sel.date)}`}
+            </span>
+          </>
+        )}
       </p>
-      <p className="mt-1 text-[10px] text-zinc-600">{round(max)} {unit}</p>
-      <div className="relative h-32">
-        <div className="pointer-events-none absolute inset-x-0 border-t border-dashed border-zinc-600" style={{ bottom: `${(target / max) * 100}%` }} />
-        <div className="flex h-full items-end gap-0.5 border-b border-line">
-          {data.map((d, n) => (
-            <button key={d.date} type="button" className="flex h-full min-w-0 flex-1 items-end justify-center" aria-label={`${fmtDay(d.date)}: ${round(d.value)} ${unit}`}
-              onClick={() => setPicked(n)} onPointerEnter={() => setPicked(n)}>
-              <span className={`w-full max-w-6 rounded-t ${color} ${n === i ? '' : 'opacity-60'}`} style={{ height: `${(d.value / max) * 100}%` }} />
-            </button>
-          ))}
+
+      <div className="relative pt-2">
+        <div className="grid grid-cols-[auto_1fr] gap-2">
+          {/* Y-axis ticks */}
+          <div className="relative h-32 w-11 text-right text-[10px] text-zinc-500 tabular-nums" aria-hidden="true">
+            {target > 0 && (
+              <span
+                className="absolute right-0 -translate-y-1/2 leading-none text-zinc-400"
+                style={{ bottom: `${goalPct}%` }}
+              >
+                {formatCount(target)}
+              </span>
+            )}
+            {midValue > 0 && (
+              <span
+                className="absolute right-0 -translate-y-1/2 leading-none"
+                style={{ bottom: `${midPct}%` }}
+              >
+                {formatCount(midValue)}
+              </span>
+            )}
+            <span className="absolute right-0 bottom-0 translate-y-1/2 leading-none">0</span>
+          </div>
+
+          {/* Plot area */}
+          <div className="relative h-32 border-b border-zinc-800">
+            {target > 0 && (
+              <div
+                className="pointer-events-none absolute inset-x-0 border-t border-dashed border-emerald-500/45"
+                style={{ bottom: `${goalPct}%` }}
+              />
+            )}
+            {midValue > 0 && (
+              <div
+                className="pointer-events-none absolute inset-x-0 border-t border-zinc-800/80"
+                style={{ bottom: `${midPct}%` }}
+              />
+            )}
+
+            <div className="relative flex h-full items-end gap-1">
+              {data.map((d, n) => {
+                const isSelected = n === selectedIdx
+                const heightPct = d.value > 0 ? Math.max(4, (d.value / chartMax) * 100) : 0
+                return (
+                  <button
+                    key={d.date}
+                    type="button"
+                    className="group relative flex h-full min-w-0 flex-1 items-end justify-center focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-accent"
+                    aria-label={`${fmtDay(d.date)}: ${formatCount(d.value)} ${unit}`}
+                    aria-pressed={isSelected}
+                    onClick={() => setPicked(n)}
+                    onPointerEnter={() => setPicked(n)}
+                  >
+                    {picked === n && (
+                      <span className="pointer-events-none absolute -top-7 left-1/2 z-10 -translate-x-1/2 whitespace-nowrap rounded-md border border-zinc-700 bg-zinc-900 px-1.5 py-0.5 text-[10px] font-semibold text-white shadow-lg tabular-nums">
+                        {formatCount(d.value)}
+                      </span>
+                    )}
+                    <span
+                      className={`w-full max-w-6 rounded-t-md transition-opacity ${color} ${
+                        d.value > 0
+                          ? isSelected
+                            ? 'opacity-100'
+                            : 'opacity-60 group-hover:opacity-90'
+                          : 'opacity-0'
+                      }`}
+                      style={{ height: `${heightPct}%` }}
+                    />
+                  </button>
+                )
+              })}
+            </div>
+
+            {!hasAnyData && emptyHint && (
+              <div className="pointer-events-none absolute inset-0 grid place-content-center px-3 text-center">
+                <p className="rounded-lg bg-black/75 px-2.5 py-1 text-xs text-zinc-400">
+                  {emptyHint}
+                </p>
+              </div>
+            )}
+          </div>
         </div>
-      </div>
-      <div className="mt-1 flex gap-0.5 text-center text-[11px] text-zinc-500" aria-hidden="true">
-        {data.map((d) => <span key={d.date} className="flex-1">{data.length <= 7 && parseKey(d.date).toLocaleDateString('en-GB', { weekday: 'narrow' })}</span>)}
+
+        {/* X-axis day labels */}
+        <div className="mt-1.5 grid grid-cols-[auto_1fr] gap-2" aria-hidden="true">
+          <span className="w-11" />
+          <div className="flex gap-1 text-center text-[11px]">
+            {data.map((d, n) => {
+              const isToday = n === todayIdx
+              const showLabel = data.length <= 7 || n === 0 || n === Math.floor(data.length / 2) || isToday
+              const label = data.length <= 7
+                ? parseKey(d.date).toLocaleDateString('en-GB', { weekday: 'narrow' })
+                : showLabel
+                  ? fmtDay(d.date)
+                  : ''
+              return (
+                <span
+                  key={d.date}
+                  className={`flex-1 whitespace-nowrap ${
+                    isToday
+                      ? 'font-bold text-emerald-400'
+                      : n === selectedIdx
+                        ? 'font-semibold text-zinc-200'
+                        : 'text-zinc-500'
+                  }`}
+                >
+                  {label}
+                </span>
+              )
+            })}
+          </div>
+        </div>
       </div>
     </section>
   )

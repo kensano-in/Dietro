@@ -4,7 +4,9 @@ import { Component, type ReactNode } from 'react'
 export class ErrorBoundary extends Component<{ children: ReactNode; onClose?: () => void }, { error: string }> {
   override state = { error: '' }
   static getDerivedStateFromError(e: unknown) {
-    return { error: e instanceof Error ? e.message : String(e) }
+    if (e instanceof Error) return { error: e.message || e.name || 'Unexpected error' }
+    if (e && typeof e === 'object' && 'message' in e && typeof e.message === 'string') return { error: e.message }
+    return { error: String(e) }
   }
   override render() {
     if (!this.state.error) return this.props.children

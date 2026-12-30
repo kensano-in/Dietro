@@ -49,6 +49,16 @@ export default defineConfig(({ mode }) => {
   // Server-only secrets for local dev. Nothing here is exposed to the client bundle.
   for (const [k, v] of Object.entries(loadEnv(mode, process.cwd(), ''))) process.env[k] ??= v
   return {
+    server: {
+      host: '0.0.0.0',
+      port: 3000,
+      allowedHosts: true,
+    },
+    preview: {
+      host: '0.0.0.0',
+      port: 3000,
+      allowedHosts: true,
+    },
     plugins: [
       react(),
       tailwindcss(),
@@ -57,8 +67,8 @@ export default defineConfig(({ mode }) => {
         registerType: 'autoUpdate',
         includeAssets: ['icon.svg', 'apple-touch-icon.png'],
         manifest: {
-          name: 'Thali — Calorie & Nutrition Tracker',
-          short_name: 'Thali',
+          name: 'Dietro — Calorie & Nutrition Tracker',
+          short_name: 'Dietro',
           description: 'Local-first calorie and macro tracker with AI logging.',
           theme_color: '#000000',
           background_color: '#000000',

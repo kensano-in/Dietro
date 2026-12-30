@@ -320,15 +320,34 @@ export interface SyncUrlPayload {
   calories?: number
 }
 
-/** Reads optional ?syncSteps=... params for 1-tap iOS Shortcuts / Android Health Connect sync. */
+/** Detects temporary preview or localhost origins so users know to deploy before saving automation URLs. */
+export function isPreviewOrigin(origin: string): boolean {
+  try {
+    const host = new URL(origin).hostname.toLowerCase()
+    return (
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host.endsWith('.local') ||
+      host.endsWith('.usercontent.goog') ||
+      host.endsWith('.run.app') ||
+      host === 'aistudio.google.com' ||
+      host.endsWith('.aistudio.google.com')
+    )
+  } catch {
+    return false
+  }
+}
+
+/** Reads optional ?sync_source=...&steps=... or legacy ?syncSteps=... params for 1-tap sync. */
 export function parseSyncUrl(search: string): SyncUrlPayload | null {
   const params = new URLSearchParams(search)
-  const rawSteps = params.get('syncSteps')
+  const rawSteps = params.get('steps') ?? params.get('syncSteps')
   if (!rawSteps) return null
+  const rawSource = params.get('sync_source') ?? params.get('source') ?? undefined
   const parsed = SyncUrlSchema.safeParse({
     steps: rawSteps,
     date: params.get('date') ?? undefined,
-    source: params.get('source') ?? undefined,
+    source: rawSource,
     distanceKm: params.get('distanceKm') ?? undefined,
     calories: params.get('calories') ?? undefined,
   })
@@ -343,8 +362,8 @@ export function parseSyncUrl(search: string): SyncUrlPayload | null {
 }
 
 export function buildSyncUrlTemplate(origin: string, source: StepSource): string {
-  const base = origin.replace(/\/+$/, '')
-  return `${base}/?syncSteps=STEPS&date=YYYY-MM-DD&source=${source}`
+  const base = origin.trim().replace(/\/+$/, '') || 'https://your-dietro-app.vercel.app'
+  return `${base}/?sync_source=${source}&steps={{steps}}&date=YYYY-MM-DD`
 }
 
 export function exportStepsToCsv(

@@ -13,6 +13,7 @@ import { maintenance } from '../lib/smart.ts'
 import { db } from '../lib/db.ts'
 import type { Profile, Targets } from '../lib/goals.ts'
 import { round, sum, totals, type Macros } from '../lib/nutrition.ts'
+import { APP_NAME } from '../lib/app.ts'
 
 const CELL = { none: ['text-zinc-600', ''], under: ['bg-info/20 text-info', '▼'], on: ['bg-accent text-black', '✓'], over: ['bg-carbs/25 text-carbs', '▲'] } as const
 const avg = (n: number[]) => (n.length ? n.reduce((a, b) => a + b, 0) / n.length : 0)
@@ -118,7 +119,7 @@ export function Insights({ today, targets, profile, onDay, onSettings }: {
         const hit = week.filter((d) => data.days.get(d)!.proteinG >= targets.proteinG * 0.9).length
         const onTarget = week.filter((d) => adherence(data.days.get(d)!.calories, data.goals.get(d)?.calories ?? targets.calories) === 'on').length
         const real = maintenance([...data.days].map(([date, m]) => ({ date, kcal: m.calories })), weights, today)
-        const report = `Thali week: ${week.length}/7 days logged, calories on target ${onTarget}, protein goal hit ${hit}.`
+        const report = `${APP_NAME} week: ${week.length}/7 days logged, calories on target ${onTarget}, protein goal hit ${hit}.`
         return (
           <section className="card space-y-2 text-sm">
             <h2 className="font-bold">Weekly report</h2>

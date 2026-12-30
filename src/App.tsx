@@ -1,8 +1,9 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { BarChart3, HeartPulse, House, Sparkles } from 'lucide-react'
+import { BarChart3, Dumbbell, HeartPulse, House, Sparkles } from 'lucide-react'
 import type { Meal } from '../shared/schema.ts'
 import { db, migrateLegacyStepLogs, replaceDaySteps, saveGoals, type Entry } from './lib/db.ts'
+import { APP_NAME, formatCount } from './lib/app.ts'
 import { recordConnectedAppSync, SOURCE_META, type ConnectedAppId } from './lib/activity.ts'
 import { parseSyncUrl, type SyncUrlPayload } from './lib/activityImport.ts'
 import { useToday } from './lib/useToday.ts'
@@ -14,9 +15,10 @@ import type { HealthTab } from './components/Trackers.tsx'
 const Trackers = lazy(() => import('./components/Trackers.tsx').then(m => ({ default: m.Trackers })))
 const Insights = lazy(() => import('./screens/Insights.tsx').then(m => ({ default: m.Insights })))
 const SettingsScreen = lazy(() => import('./screens/SettingsScreen.tsx').then(m => ({ default: m.SettingsScreen })))
+const Workout = lazy(() => import('./screens/Workout.tsx').then(m => ({ default: m.Workout })))
 import { Today } from './screens/Today.tsx'
 
-type Screen = 'today' | 'insights' | 'settings' | 'trackers'
+type Screen = 'today' | 'workout' | 'insights' | 'settings' | 'trackers'
 type Overlay = { type: 'log'; meal: Meal } | { type: 'edit'; entry: Entry } | null
 
 function mealForNow(): Meal {
@@ -42,9 +44,13 @@ export function App() {
 
   useEffect(() => {
     void migrateLegacyStepLogs()
-    if (window.location.search.includes('syncSteps=')) {
+    if (
+      window.location.search.includes('syncSteps=') ||
+      window.location.search.includes('sync_source=') ||
+      window.location.search.includes('steps=')
+    ) {
       const clean = new URL(window.location.href)
-      for (const k of ['syncSteps', 'date', 'source', 'distanceKm', 'calories']) clean.searchParams.delete(k)
+      for (const k of ['syncSteps', 'sync_source', 'steps', 'date', 'source', 'distanceKm', 'calories']) clean.searchParams.delete(k)
       history.replaceState(history.state, '', clean.pathname + clean.search + clean.hash)
     }
   }, [])
@@ -100,7 +106,7 @@ export function App() {
       const now = new Date().toTimeString().slice(0, 5)
       try {
         for (const [name, r] of Object.entries(JSON.parse(localStorage.getItem('reminders') ?? '{}') as Record<string, { time: string; on: boolean }>)) {
-          if (r.on && r.time === now) void navigator.serviceWorker?.ready.then((sw) => sw.showNotification('Thali', { body: name, tag: name }))
+          if (r.on && r.time === now) void navigator.serviceWorker?.ready.then((sw) => sw.showNotification(APP_NAME, { body: name, tag: name }))
         }
       } catch { /* unreadable saved reminders */ }
     }, 60_000)
@@ -126,7 +132,7 @@ export function App() {
   return (
     <>
       <Suspense fallback={<p className="py-10 text-center text-zinc-500">Loading…</p>}>
-      <main inert={overlay !== null} className="mx-auto max-w-md px-3 pt-[max(0.5rem,env(safe-area-inset-top))] pb-28">
+      <main inert={overlay !== null} className="mx-auto max-w-md px-3 pt-[max(0.5rem,env(safe-area-inset-top))] pb-[calc(8rem+env(safe-area-inset-bottom))]">
         {screen === 'today' && (
           <Today date={date} today={today} targets={settings.targets} profile={settings.profile}
             onDate={(d) => setPicked(d >= today ? null : d)}
@@ -135,6 +141,7 @@ export function App() {
             onSettings={() => go('settings')}
             onActivity={(tab = 'steps') => openHealth(tab)} />
         )}
+        {screen === 'workout' && <Workout profile={settings.profile} />}
         {screen === 'insights' && <Insights today={today} targets={settings.targets} profile={settings.profile} onDay={(d) => { setPicked(d >= today ? null : d); go('today') }} onSettings={() => go('settings')} />}
         {screen === 'trackers' && <Trackers key={healthTab} profile={settings.profile} initialTab={healthTab} />}
         {screen === 'settings' && <SettingsScreen settings={settings} userKey={userKey} onUserKey={setUserKey} onBack={() => go('today')} />}
@@ -143,12 +150,13 @@ export function App() {
 
       <nav aria-label="Main" hidden={screen === 'settings'} inert={overlay !== null}
         className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-black pb-[env(safe-area-inset-bottom)]">
-        <div className="mx-auto grid max-w-md grid-cols-4 items-center px-2 py-1">
+        <div className="mx-auto grid max-w-md grid-cols-5 items-center px-1.5 py-1">
           {nav('today', 'Today', House)}
+          {nav('workout', 'Workout', Dumbbell)}
           <button type="button" aria-label="Log food with AI"
-            className="mx-auto -mt-6 grid size-16 place-items-center rounded-full bg-accent text-black shadow-lg ring-4 shadow-accent/20 ring-black active:scale-95"
+            className="mx-auto -mt-6 grid size-14 place-items-center rounded-full bg-accent text-black shadow-lg ring-4 shadow-accent/20 ring-black active:scale-95"
             onClick={() => open({ type: 'log', meal: mealForNow() })}>
-            <Sparkles size={28} />
+            <Sparkles size={24} />
           </button>
           {nav('insights', 'Insights', BarChart3)}
           {nav('trackers', 'Health', HeartPulse)}
@@ -158,7 +166,7 @@ export function App() {
       {pendingSync && (
         <div role="alertdialog" aria-label="Confirm step sync" className="fixed inset-x-3 bottom-24 z-50 mx-auto max-w-md space-y-2 rounded-2xl border border-accent bg-card p-4 shadow-2xl">
           <p className="text-sm font-bold">
-            Sync {pendingSync.steps.toLocaleString('en-IN')} steps?
+            Sync {formatCount(pendingSync.steps)} steps?
           </p>
           <p className="text-xs text-zinc-400">
             Source: {SOURCE_META[pendingSync.source].label} · Date: {pendingSync.date}
@@ -180,7 +188,7 @@ export function App() {
                     ? payload.source
                     : 'csv'
                   recordConnectedAppSync(appId, { importedDays: 1, totalSteps: payload.steps, mode: 'shortcut' })
-                  setToast(`Synced ${payload.steps.toLocaleString('en-IN')} steps`)
+                  setToast(`Synced ${formatCount(payload.steps)} steps`)
                 })
               }}
             >

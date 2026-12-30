@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Wheel, range } from '../components/Wheel.tsx'
 import { ACTIVITY, computeTargets, type Profile, type Targets } from '../lib/goals.ts'
 import { ageFrom } from '../lib/units.ts'
+import { APP_NAME } from '../lib/app.ts'
 
 const TITLES = ['What is your goal?', 'How active are you?', 'What do you eat?', 'Your sex, for the calorie formula', 'When were you born?', 'How tall are you?', 'How much do you weigh?', 'Your daily plan']
 
@@ -58,7 +59,7 @@ export function Onboarding({ onSave }: { onSave: (p: Profile, t: Targets) => voi
               <Wheel label="Month" value={m} options={range(1, 12)} onChange={(v) => born(0, v, 0)} />
               <Wheel label="Year" value={y} options={range(year - 100, year - 18)} onChange={(v) => born(v, 0, 0)} />
             </div>
-            <p className={`mt-4 text-center ${adult ? 'text-zinc-400' : 'text-red-300'}`}>{adult ? `Age: ${p.age} years` : 'Thali’s targets are for ages 18 and up.'}</p>
+            <p className={`mt-4 text-center ${adult ? 'text-zinc-400' : 'text-red-300'}`}>{adult ? `Age: ${p.age} years` : `${APP_NAME}’s targets are for ages 18 and up.`}</p>
           </>
         )}
         {step === 5 && (

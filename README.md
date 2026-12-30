@@ -1,4 +1,4 @@
-# Thali — calorie & nutrition tracker
+# Dietro — calorie & nutrition tracker
 
 Local-first PWA: React 19, Vite, TypeScript, Tailwind v4, Dexie (IndexedDB), with an Edge AI gateway at `api/ai-parse.ts`.
 

@@ -6,6 +6,7 @@ import { addDays } from '../lib/date.ts'
 import { round, totals, type Macros, type Portion } from '../lib/nutrition.ts'
 import { mealName } from '../lib/prefs.ts'
 import type { Meal } from '../../shared/schema.ts'
+import { APP_NAME, APP_SLUG } from '../lib/app.ts'
 
 function mealNow(): Meal {
   const h = new Date().getHours()
@@ -90,7 +91,7 @@ export function ReportImage({ range, days, stats, split }: {
     const glow = c.createRadialGradient(240, 430, 40, 240, 430, 520)
     glow.addColorStop(0, `${accent}40`); glow.addColorStop(1, `${accent}00`)
     c.fillStyle = glow; c.fillRect(0, 0, 1080, 1350)
-    text('Thali.', 70, 130, 80, accent); text(range, 70, 190, 34, '#a1a1aa')
+    text(`${APP_NAME}.`, 70, 130, 80, accent); text(range, 70, 190, 34, '#a1a1aa')
     const logged = days.filter((d) => d.kcal > 0)
     const hit = logged.filter((d) => Math.abs(d.kcal - d.goal) <= d.goal * 0.1).length
     const last = days.at(-1)!
@@ -116,7 +117,7 @@ export function ReportImage({ range, days, stats, split }: {
     text(`Protein ${split[0]}%   Carbs ${split[1]}%   Fat ${split[2]}%`, 70, 1260, 36, '#a1a1aa')
     canvas.toBlob((blob) => {
       if (!blob) return setStatus('Couldn’t create the image.')
-      const file = new File([blob], 'thali-week.png', { type: 'image/png' })
+      const file = new File([blob], `${APP_SLUG}-week.png`, { type: 'image/png' })
       if (navigator.canShare?.({ files: [file] })) return void navigator.share({ files: [file] }).catch(() => undefined)
       const a = document.createElement('a')
       a.href = URL.createObjectURL(blob); a.download = file.name; a.click()
