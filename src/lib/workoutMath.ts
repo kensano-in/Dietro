@@ -7,8 +7,10 @@ import type {
   WorkoutSession,
 } from './workoutData.ts'
 import { findExercise } from './workoutData.ts'
+import { KG_TO_LBS, formatVolume, formatWorkoutDuration } from './workoutFormat.ts'
 
-const KG_TO_LBS = 2.20462262
+export { formatVolume, formatWorkoutDuration }
+
 const WORKOUT_PROGRAM_KEY = 'workoutProgram'
 const ACTIVE_WORKOUT_KEY = 'activeWorkoutDraft'
 const WORKOUT_UNIT_KEY = 'workoutWeightUnit'
@@ -27,21 +29,6 @@ export function formatWeight(kg: number, unit: WeightUnitPref): string {
   const v = kgToDisplay(kg, unit)
   const text = Number.isInteger(v) ? v.toLocaleString() : v.toFixed(1)
   return `${text} ${unit}`
-}
-
-export function formatVolume(kg: number, unit: WeightUnitPref): string {
-  const v = unit === 'lbs' ? Math.round(kg * KG_TO_LBS) : Math.round(kg)
-  return `${v.toLocaleString()} ${unit}`
-}
-
-export function formatWorkoutDuration(sec: number): string {
-  const s = Math.max(0, Math.floor(sec))
-  const h = Math.floor(s / 3600)
-  const m = Math.floor((s % 3600) / 60)
-  const rem = s % 60
-  if (h > 0) return `${h}h ${m}m`
-  if (m > 0) return `${m}m ${String(rem).padStart(2, '0')}s`
-  return `${rem}s`
 }
 
 export function formatClockTimer(sec: number): string {

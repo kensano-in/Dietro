@@ -8,13 +8,44 @@ export function WeekStrip({ date, today, onDay }: { date: string; today: string;
   const logged = useLiveQuery(async () => new Set((await db.entries.where('date').between(addDays(today, -6), today, true, true).toArray()).map((e) => e.date)), [today])
   return (
     <div className="grid grid-cols-7 gap-1">
-      {days.map((d) => (
-        <button key={d} type="button" aria-pressed={d === date} aria-label={`Open ${d}`} onClick={() => onDay(d)}
-          className={`rounded-2xl py-1 text-xs ${d === date ? 'bg-raised ring-1 ring-accent' : ''}`}>
-          <span className="block text-zinc-500">{parseKey(d).toLocaleDateString('en-GB', { weekday: 'narrow' })}</span>
-          <span className={`mx-auto mt-1 grid size-7 place-content-center rounded-lg font-bold ${logged?.has(d) ? 'bg-accent text-black' : 'bg-card text-zinc-400'}`}>{parseKey(d).getDate()}</span>
-        </button>
-      ))}
+      {days.map((d) => {
+        const selected = d === date
+        const isToday = d === today
+        const hasLog = logged?.has(d) ?? false
+        return (
+          <button
+            key={d}
+            type="button"
+            aria-pressed={selected}
+            aria-label={`Open ${d}`}
+            onClick={() => onDay(d)}
+            className={`icon-spring relative flex flex-col items-center rounded-2xl border py-1.5 text-xs transition-colors duration-150 ${
+              selected
+                ? 'border-accent/55 bg-accent/10'
+                : 'border-transparent hover:bg-white/5'
+            }`}
+          >
+            <span className={`text-[10px] font-medium ${selected ? 'text-accent' : 'text-zinc-500'}`}>
+              {parseKey(d).toLocaleDateString('en-GB', { weekday: 'narrow' })}
+            </span>
+            <span
+              className={`mt-1 grid size-8 place-content-center rounded-xl text-[13px] font-semibold tabular-nums transition-colors duration-150 ${
+                hasLog
+                  ? 'bg-accent text-[#03150e] font-bold'
+                  : selected
+                    ? 'bg-raised text-white'
+                    : 'text-zinc-400'
+              }`}
+            >
+              {parseKey(d).getDate()}
+            </span>
+            <span
+              aria-hidden="true"
+              className={`mt-1 h-1 w-1 rounded-full transition-opacity ${isToday ? 'bg-accent opacity-100' : 'opacity-0'}`}
+            />
+          </button>
+        )
+      })}
     </div>
   )
 }

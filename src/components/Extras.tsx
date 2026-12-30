@@ -1,43 +1,802 @@
-import { useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { useRef } from 'react'
-import { dateKey } from '../lib/date.ts'
-import { fromItem } from '../lib/nutrition.ts'
-import { sanity } from '../lib/limits.ts'
+import {
+  ArrowUp,
+  Bot,
+  Check,
+  ChevronRight,
+  Leaf,
+  Plus,
+  RefreshCw,
+  SlidersHorizontal,
+  Sparkles,
+  Square,
+  Trash2,
+  X,
+  Zap,
+} from 'lucide-react'
+import type { Meal } from '../../shared/schema.ts'
 import { askCoach, parseFood } from '../lib/ai.ts'
+import { APP_LOG_EVENT } from '../lib/storageKeys.ts'
+import {
+  buildCoachCacheKey,
+  buildCompactCoachPrompt,
+  consumeCoachQuota,
+  getCachedCoachReply,
+  getCoachQuotaState,
+  setCachedCoachReply,
+  tryLocalCoachReply,
+  type CoachLang,
+  type CoachSource,
+} from '../lib/coachEngine.ts'
+import { dateKey } from '../lib/date.ts'
 import { addEntries, db, saveFood } from '../lib/db.ts'
+import { getTopFrequentNames, recordFoodPick } from '../lib/foodHabits.ts'
+import { getFoodCautions, loadHealthProfile, type DietHealthScreening } from '../lib/healthProfile.ts'
+import { catalogFoodToPortion, INDIAN_FOODS_CATALOG } from '../lib/indianFoodsCatalog.ts'
+import { sanity } from '../lib/limits.ts'
 import { estimateLocally } from '../lib/localFoods.ts'
-import { round, scale, sum, totals, type Portion } from '../lib/nutrition.ts'
+import { fromItem, round, scale, sum, totals, type Portion } from '../lib/nutrition.ts'
 import { suggest } from '../lib/smart.ts'
 
-const STAPLES = '100g paneer, 1 scoop whey, 1 katori dal, 1 katori curd, 2 boiled eggs, 100g chicken breast'
+interface ChatMessage {
+  q: string
+  a: string
+  meal?: string
+  source: CoachSource
+  ts: number
+}
 
-export function Coach({ kcalLeft, proteinLeft }: { kcalLeft: number; proteinLeft: number }) {
+const DEFAULT_BOOST_IDS = [
+  'paneer_amul_hp',
+  'curd_epigamia_turbo',
+  'whey_on_gold',
+  'soya_nutrela_dry',
+  'curd_milky_mist_skyr',
+  'oats_yogabar_hp',
+  'chicken_breast',
+  'egg_boiled',
+  'egg_white',
+]
+
+function detectCurrentSlot(): Meal {
+  const h = new Date().getHours()
+  if (h >= 4 && h < 11) return 'breakfast'
+  if (h >= 11 && h < 16) return 'lunch'
+  if (h >= 18 && h < 23) return 'dinner'
+  return 'snacks'
+}
+
+const SOURCE_META: Record<CoachSource, { label: string; className: string }> = {
+  smart: { label: 'Smart · 0 tok', className: 'text-emerald-300 bg-emerald-500/15 border-emerald-400/25' },
+  cache: { label: 'Cached · 0 tok', className: 'text-sky-300 bg-sky-500/15 border-sky-400/25' },
+  ai: { label: 'AI', className: 'text-accent bg-accent/15 border-accent/30' },
+}
+
+const SLOT_LABELS: { id: Meal; short: string; label: string }[] = [
+  { id: 'breakfast', short: 'B', label: 'Breakfast' },
+  { id: 'lunch', short: 'L', label: 'Lunch' },
+  { id: 'dinner', short: 'D', label: 'Dinner' },
+  { id: 'snacks', short: 'S', label: 'Snacks' },
+]
+
+function loadChatHistory(): ChatMessage[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem('coachChat') ?? '[]') as Partial<ChatMessage>[]
+    if (!Array.isArray(raw)) return []
+    return raw
+      .filter((x) => typeof x?.q === 'string' && typeof x?.a === 'string')
+      .map((x): ChatMessage => {
+        const source: CoachSource = x.source === 'ai' || x.source === 'cache' ? x.source : 'smart'
+        return {
+          q: x.q!,
+          a: x.a!,
+          meal: typeof x.meal === 'string' ? x.meal : '',
+          source,
+          ts: typeof x.ts === 'number' ? x.ts : Date.now(),
+        }
+      })
+      .slice(0, 24)
+  } catch {
+    return []
+  }
+}
+
+export function Coach({
+  kcalLeft,
+  proteinLeft,
+  recoveryNote,
+  diet: dietProp,
+}: {
+  kcalLeft: number
+  proteinLeft: number
+  recoveryNote?: string
+  diet?: DietHealthScreening
+}) {
   const [veg, setVeg] = useState(() => localStorage.getItem('veg') === '1')
-  const saved = useLiveQuery(() => db.foods.toArray(), []) ?? []
-  const eaten = useLiveQuery(async () => (await db.entries.where('date').equals(dateKey()).toArray()).map((e) => e.name).join(', ').slice(0, 400), []) ?? ''
+  const [fullOpen, setFullOpen] = useState(false)
+  const diet = useMemo(() => dietProp ?? loadHealthProfile().diet, [dietProp])
+  const saved = useLiveQuery(() => db.foods.orderBy('lastUsed').reverse().limit(40).toArray(), [])
+  const entriesToday = useLiveQuery(() => db.entries.where('date').equals(dateKey()).toArray(), [])
+  const allEntries = useLiveQuery(() => db.entries.orderBy('date').reverse().limit(250).toArray(), [])
+
+  const entryCounts = useMemo(() => {
+    const map = new Map<string, number>()
+    for (const e of allEntries ?? []) {
+      const key = e.name.trim().toLowerCase()
+      map.set(key, (map.get(key) ?? 0) + 1)
+    }
+    return map
+  }, [allEntries])
+
+  const usuals = useMemo(() => getTopFrequentNames(5, detectCurrentSlot(), entryCounts), [entryCounts])
+
+  const boosters = useMemo(() => {
+    const own = suggest(saved ?? [], kcalLeft, veg)
+    const fromCatalog = DEFAULT_BOOST_IDS
+      .map((id) => INDIAN_FOODS_CATALOG.find((c) => c.id === id))
+      .filter((c): c is NonNullable<typeof c> => Boolean(c && (!veg || c.veg)))
+      .map((c) => ({
+        name: c.name,
+        brand: c.brand,
+        portion: catalogFoodToPortion(c),
+        logText: `${c.unit === 'g' || c.unit === 'ml' ? c.grams : 1} ${c.unit} ${c.name}`,
+      }))
+
+    const merged: { name: string; brand?: string; protein: number; kcal: number; logText: string }[] = []
+    const seen = new Set<string>()
+
+    // Prioritize user's frequently picked catalog foods first
+    for (const uName of usuals) {
+      const hit = INDIAN_FOODS_CATALOG.find((c) => c.name.toLowerCase() === uName && (!veg || c.veg))
+      if (hit && !seen.has(hit.name.toLowerCase())) {
+        const p = catalogFoodToPortion(hit)
+        const t = totals(p)
+        if (t.calories <= kcalLeft + 40 && t.proteinG >= 6) {
+          seen.add(hit.name.toLowerCase())
+          merged.push({
+            name: hit.name,
+            brand: hit.brand,
+            protein: round(t.proteinG),
+            kcal: round(t.calories),
+            logText: `${hit.unit === 'g' || hit.unit === 'ml' ? hit.grams : 1} ${hit.unit} ${hit.name}`,
+          })
+        }
+      }
+    }
+
+    for (const f of own) {
+      const k = f.name.toLowerCase()
+      if (seen.has(k)) continue
+      seen.add(k)
+      const u = /^\d/.test(f.unit) ? f.unit : `1 ${f.unit}`
+      merged.push({
+        name: f.name,
+        protein: round(f.per.proteinG),
+        kcal: round(f.per.calories),
+        logText: `${u} ${f.name}`,
+      })
+    }
+
+    for (const c of fromCatalog) {
+      const k = c.name.toLowerCase()
+      if (seen.has(k)) continue
+      const t = totals(c.portion)
+      if (t.calories > kcalLeft + 80) continue
+      seen.add(k)
+      merged.push({
+        name: c.name,
+        brand: c.brand,
+        protein: round(t.proteinG),
+        kcal: round(t.calories),
+        logText: c.logText,
+      })
+    }
+
+    return merged.filter((m) => !getFoodCautions(m.name, diet)).slice(0, 8)
+  }, [saved, kcalLeft, veg, usuals, diet])
+
   if (proteinLeft < 5 || kcalLeft < 50) return null
-  const own = suggest(saved, kcalLeft, veg)
-  const picks = own.length ? own : suggest(estimateLocally(STAPLES).portions.map((p) => ({ ...p, per: scale(p.per, p.servings), unit: `${p.servings} ${p.unit}`, servings: 1 })), kcalLeft, veg)
+
+  const eatenShort = (entriesToday ?? []).map((e) => e.name).slice(0, 8).join(', ')
+  const sharedProps = {
+    kcalLeft,
+    proteinLeft,
+    vegOnly: veg,
+    usuals,
+    eatenShort,
+    recoveryNote,
+    diet,
+  }
+
   return (
-    <section className="card !p-3 text-sm">
-      <div className="flex items-center">
-        <h2 className="flex-1 font-bold">Coach · {proteinLeft}g protein left</h2>
-        <button type="button" aria-pressed={veg} className={`min-h-9 rounded-full px-3 text-xs ${veg ? 'bg-accent text-black' : 'bg-raised'}`}
-          onClick={() => { localStorage.setItem('veg', veg ? '0' : '1'); setVeg(!veg) }}>Veg only</button>
+    <>
+      <button
+        type="button"
+        onClick={() => setFullOpen(true)}
+        className="card icon-spring flex w-full items-center gap-3 !p-3 text-left hover:border-accent/45"
+      >
+        <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-accent/14 text-accent">
+          <Bot size={18} />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-sm font-semibold text-white">Ask Coach</span>
+          <span className="block truncate text-xs text-zinc-400 tabular-nums">
+            {round(proteinLeft)}g protein · {round(kcalLeft)} kcal left
+          </span>
+        </span>
+        <ChevronRight size={17} className="shrink-0 text-zinc-400" />
+      </button>
+
+      {fullOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Nutrition Coach chat"
+          className="glass-modal fixed inset-0 z-[60] flex flex-col bg-black/94"
+        >
+          <header className="flex items-center gap-2.5 border-b border-white/10 px-4 py-3">
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-accent/15 text-accent ring-1 ring-accent/30">
+              <Sparkles size={17} />
+            </span>
+            <div className="min-w-0 flex-1">
+              <h2 className="text-base font-bold leading-tight">Nutrition Coach</h2>
+              <p className="text-xs text-zinc-400 tabular-nums">
+                {round(proteinLeft)}g P left · {round(kcalLeft)} kcal
+              </p>
+            </div>
+            <button
+              type="button"
+              aria-pressed={veg}
+              className={`icon-spring flex min-h-8 items-center gap-1 rounded-full px-2.5 text-xs font-medium ${
+                veg ? 'bg-emerald-500/20 text-emerald-300' : 'bg-raised text-zinc-400'
+              }`}
+              onClick={() => {
+                localStorage.setItem('veg', veg ? '0' : '1')
+                setVeg(!veg)
+              }}
+            >
+              <Leaf size={13} /> Veg
+            </button>
+            <button
+              type="button"
+              aria-label="Close Coach chat"
+              className="icon-spring flex size-9 items-center justify-center rounded-full bg-raised text-zinc-200"
+              onClick={() => setFullOpen(false)}
+            >
+              <X size={18} />
+            </button>
+          </header>
+          <div className="flex min-h-0 flex-1 flex-col gap-3 p-4">
+            <CoachBody {...sharedProps} />
+            {boosters.length > 0 && (
+              <div className="space-y-1.5 border-t border-white/10 pt-2.5">
+                <p className="text-xs font-medium text-zinc-400">Quick protein boosters</p>
+                <div className="flex gap-2 overflow-x-auto pb-1">
+                  {boosters.map((b) => (
+                    <button
+                      key={b.name}
+                      type="button"
+                      className="surface-raised icon-spring flex min-w-36 shrink-0 flex-col rounded-xl p-2.5 text-left"
+                      onClick={() => {
+                        recordFoodPick({ name: b.name }, detectCurrentSlot(), b.brand)
+                        setFullOpen(false)
+                        window.dispatchEvent(new CustomEvent(APP_LOG_EVENT, { detail: b.logText }))
+                      }}
+                    >
+                      <span className="flex items-center gap-1">
+                        <span className="min-w-0 flex-1 truncate text-xs font-semibold text-zinc-100">{b.name}</span>
+                        <Plus size={12} className="shrink-0 text-accent" />
+                      </span>
+                      <span className="mt-0.5 text-[11px] text-zinc-400 tabular-nums">
+                        {b.protein}g P · {b.kcal} kcal
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </>
+  )
+}
+
+function CoachBody({
+  kcalLeft,
+  proteinLeft,
+  vegOnly,
+  usuals,
+  eatenShort,
+  recoveryNote,
+  diet,
+  compact = false,
+  onExpand,
+}: {
+  kcalLeft: number
+  proteinLeft: number
+  vegOnly: boolean
+  usuals: string[]
+  eatenShort: string
+  recoveryNote?: string
+  diet?: DietHealthScreening
+  compact?: boolean
+  onExpand?: () => void
+}) {
+  const [q, setQ] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [wanted, setWanted] = useState<Meal | ''>('')
+  const [lang, setLang] = useState<CoachLang>(() => {
+    const saved = localStorage.getItem('coachLang')
+    return saved === 'English' || saved === 'Hinglish' || saved === 'Hindi' ? saved : 'Auto'
+  })
+  const [latest, setLatest] = useState<{ answer: string; meal: string; source: CoachSource } | null>(null)
+  const [chat, setChat] = useState<ChatMessage[]>(loadChatHistory)
+  const [quota, setQuota] = useState(() => getCoachQuotaState())
+  const [note, setNote] = useState('')
+  const [logging, setLogging] = useState(false)
+  const abort = useRef<AbortController | null>(null)
+  const endRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    if (!compact) endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
+  }, [chat.length, busy, compact])
+
+  const smartChips = useMemo(() => {
+    if (lang === 'Hinglish') {
+      return ['Dinner mein kya khaun?', 'Sasta protein batao', 'Atta bread ya oats?', 'Milk options?']
+    }
+    if (lang === 'Hindi') {
+      return ['रात के खाने में क्या खाऊँ?', 'सस्ता प्रोटीन बताओ', 'आटा ब्रेड आइडिया', 'दूध की तुलना']
+    }
+    const slot = wanted || detectCurrentSlot()
+    return [
+      `High-protein ${slot}?`,
+      'Budget protein ideas',
+      'Quick, under 10 min',
+      'Milk options?',
+    ]
+  }, [lang, wanted])
+
+  async function ask(question: string) {
+    const trimmed = question.trim()
+    if (!trimmed || busy) return
+    setQ('')
+    setNote('')
+    setBusy(true)
+
+    const ctx = {
+      question: trimmed,
+      kcalLeft,
+      proteinLeft,
+      vegOnly,
+      lang,
+      mealSlot: wanted || detectCurrentSlot(),
+      usuals,
+      eatenShort,
+      recoveryNote,
+      diet,
+    }
+
+    const saveMsg = (res: { answer: string; meal: string; source: CoachSource }) => {
+      setLatest(res)
+      const next: ChatMessage[] = [{ q: trimmed, a: res.answer, meal: res.meal, source: res.source, ts: Date.now() }, ...chat].slice(0, 24)
+      localStorage.setItem('coachChat', JSON.stringify(next))
+      setChat(next)
+    }
+
+    // 1. Instant zero-token local Smart Coach
+    const localHit = tryLocalCoachReply(ctx)
+    if (localHit) {
+      saveMsg({ answer: localHit.answer, meal: localHit.meal, source: 'smart' })
+      setBusy(false)
+      return
+    }
+
+    // 2. 24-hour local response cache (0 tokens)
+    const cacheKey = buildCoachCacheKey(ctx)
+    const cached = getCachedCoachReply(cacheKey)
+    if (cached) {
+      saveMsg({ answer: cached.answer, meal: cached.meal, source: 'cache' })
+      setBusy(false)
+      return
+    }
+
+    // 3. Soft daily AI limit protection
+    const qState = getCoachQuotaState()
+    if (qState.remaining <= 0) {
+      const fallback = tryLocalCoachReply({ ...ctx, question: `${ctx.mealSlot} high protein meal` })
+      if (fallback) {
+        saveMsg({
+          answer: `Daily AI limit reached (${qState.limit}/${qState.limit}). Here's a smart offline pick:\n${fallback.answer}`,
+          meal: fallback.meal,
+          source: 'smart',
+        })
+      } else {
+        setNote(`Daily AI limit (${qState.limit}) reached. Quick smart ideas stay free.`)
+      }
+      setBusy(false)
+      return
+    }
+
+    // 4. Compact AI call (~60-90 input tokens, max_tokens: 320)
+    const control = new AbortController()
+    abort.current = control
+    try {
+      const ai = (await db.settings.get('main'))!.ai
+      const compactPrompt = buildCompactCoachPrompt(ctx)
+      const reply = await askCoach({
+        signal: control.signal,
+        input: compactPrompt,
+        mealType: (wanted || detectCurrentSlot()) as Meal,
+        ai,
+      })
+      const cleanMeal = reply.meal ?? ''
+      setCachedCoachReply(cacheKey, { answer: reply.answer, meal: cleanMeal })
+      setQuota(consumeCoachQuota())
+      saveMsg({ answer: reply.answer, meal: cleanMeal, source: 'ai' })
+    } catch (e) {
+      if (!control.signal.aborted) {
+        const offline = tryLocalCoachReply({ ...ctx, question: `${ctx.mealSlot} high protein meal` })
+        if (offline) {
+          saveMsg({ answer: offline.answer, meal: offline.meal, source: 'smart' })
+          setNote('AI unavailable — showing instant smart suggestion instead.')
+        } else {
+          setNote(e instanceof Error ? e.message : 'Coach didn’t reply.')
+        }
+      }
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function logSuggestedMeal(mealText: string) {
+    if (!mealText.trim() || logging) return
+    setLogging(true)
+    setNote('Logging…')
+    const target = (wanted || detectCurrentSlot()) as Meal
+    try {
+      // Try fast offline estimate first to save even more tokens!
+      const local = estimateLocally(mealText)
+      let items: Portion[] = []
+      if (local.portions.length > 0 && local.missed.length === 0) {
+        items = local.portions
+      } else {
+        const ai = (await db.settings.get('main'))!.ai
+        items = (await parseFood({ mode: 'text', input: mealText, mealType: target, ai })).items.map(fromItem)
+      }
+      if (!items.length || items.some((i) => sanity(i)?.block)) {
+        setNote('Tap Customize to adjust quantities before logging.')
+        return
+      }
+      await addEntries(dateKey(), target, items)
+      for (const item of items) recordFoodPick(item, target)
+      setNote(`Added to ${target}.`)
+      setLatest((prev) => (prev ? { ...prev, meal: '' } : null))
+    } catch {
+      setNote('Couldn’t add automatically. Tap Customize instead.')
+    } finally {
+      setLogging(false)
+    }
+  }
+
+  function clearHistory() {
+    localStorage.removeItem('coachChat')
+    setChat([])
+    setLatest(null)
+    setNote('')
+  }
+
+  if (compact) {
+    return (
+      <div className="space-y-2.5">
+        <form
+          className="flex items-center gap-2"
+          onSubmit={(e) => {
+            e.preventDefault()
+            void ask(q)
+          }}
+        >
+          <input
+            className="field min-w-0 flex-1 !rounded-full !py-2 !text-sm"
+            maxLength={280}
+            aria-label="Ask your coach"
+            placeholder={lang === 'Hinglish' ? 'Coach se poocho…' : lang === 'Hindi' ? 'कोच से पूछें…' : 'Ask meal, milk, bread, oats…'}
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+          />
+          {busy ? (
+            <button
+              type="button"
+              aria-label="Stop"
+              className="btn btn-ghost !min-h-10 !w-10 !rounded-full !p-0"
+              onClick={() => abort.current?.abort()}
+            >
+              <Square size={15} />
+            </button>
+          ) : (
+            <button
+              type="submit"
+              aria-label="Ask Coach"
+              disabled={!q.trim()}
+              className="btn btn-primary icon-spring !min-h-10 !w-10 !rounded-full !p-0"
+            >
+              <ArrowUp size={17} />
+            </button>
+          )}
+        </form>
+
+        <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+          {smartChips.slice(0, 3).map((chip) => (
+            <button
+              key={chip}
+              type="button"
+              disabled={busy}
+              className="surface-raised icon-spring flex min-h-8 shrink-0 items-center gap-1 rounded-full px-3 text-xs text-zinc-200 transition hover:ring-1 hover:ring-accent/35"
+              onClick={() => void ask(chip)}
+            >
+              <Zap size={11} className="text-emerald-400" />
+              {chip}
+            </button>
+          ))}
+        </div>
+
+        {busy && <div className="h-14 animate-pulse rounded-2xl bg-raised/70 motion-reduce:animate-none" />}
+
+        {latest && (
+          <div className="surface-raised space-y-2 rounded-2xl p-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium ${SOURCE_META[latest.source].className}`}>
+                {latest.source === 'smart' ? <Zap size={10} /> : <Sparkles size={10} />}
+                {SOURCE_META[latest.source].label}
+              </span>
+              {onExpand && (
+                <button type="button" className="inline-flex items-center gap-0.5 text-[11px] text-zinc-400 hover:text-accent" onClick={onExpand}>
+                  Full chat <ChevronRight size={12} />
+                </button>
+              )}
+            </div>
+            <p className="whitespace-pre-wrap text-xs leading-relaxed text-zinc-100">{latest.answer}</p>
+            {latest.meal && (
+              <div className="flex gap-1.5 pt-1">
+                <button
+                  type="button"
+                  disabled={logging}
+                  className="btn btn-primary !min-h-9 flex-1 !px-3 text-xs"
+                  onClick={() => void logSuggestedMeal(latest.meal)}
+                >
+                  + Log to {wanted || detectCurrentSlot()}
+                </button>
+                <button
+                  type="button"
+                  aria-label="Customize meal"
+                  className="btn btn-ghost !min-h-9 !px-2.5 text-xs"
+                  onClick={() => window.dispatchEvent(new CustomEvent(APP_LOG_EVENT, { detail: latest.meal }))}
+                >
+                  <SlidersHorizontal size={14} />
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {note && <p role="status" className="text-xs text-zinc-400">{note}</p>}
       </div>
-      <Ask context={`Calories left today: ${kcalLeft}. Protein left: ${proteinLeft} g. ${veg ? 'Vegetarian only.' : 'Eats chicken, eggs and fish; do not push vegetarian swaps.'} Already eaten today (suggest something different): ${eaten}. Saved foods: ${saved.slice(0, 15).map((f) => f.name).join(', ').slice(0, 500)}.`} />
-      <p className="mt-2 text-xs font-semibold text-zinc-400">Quick protein boosters</p>
-      <div className="flex gap-2 overflow-x-auto pb-1">
-        {picks.map((f) => (
-          <button key={f.name} type="button" className="min-w-32 shrink-0 rounded-2xl bg-raised p-2 text-left text-xs"
-            onClick={() => window.dispatchEvent(new CustomEvent('thali:log', { detail: `${/^\d/.test(f.unit) ? f.unit : `1 ${f.unit}`} ${f.name}` }))}>
-            <span className="block truncate font-semibold">{f.name}</span>
-            <span className="text-zinc-500">{round(f.per.proteinG)}g protein · {round(f.per.calories)} kcal</span>
-          </button>
-        ))}
+    )
+  }
+
+  // Full-screen Liquid Glass Chat View
+  const chronological = [...chat].reverse()
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-3">
+      {/* Subtle token-saver bar */}
+      <div className="flex items-center justify-between gap-2 text-[11px]">
+        <div className="flex items-center gap-1.5 text-zinc-400">
+          <Zap size={12} className="text-emerald-400" />
+          <span>Smart answers use <strong className="text-emerald-300">0 tokens</strong></span>
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="rounded-full bg-raised px-2 py-0.5 text-zinc-300 tabular-nums ring-1 ring-white/10">
+            {quota.used}/{quota.limit} AI today
+          </span>
+          {chat.length > 0 && (
+            <button
+              type="button"
+              aria-label="Clear chat history"
+              className="flex size-7 items-center justify-center rounded-full bg-raised text-zinc-400 hover:text-red-300"
+              onClick={clearHistory}
+            >
+              <Trash2 size={13} />
+            </button>
+          )}
+        </div>
       </div>
-    </section>
+
+      {/* Scrollable conversation thread */}
+      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto pr-0.5">
+        {chronological.length === 0 && !busy && (
+          <div className="surface-raised space-y-3 rounded-2xl p-4 text-center">
+            <span className="mx-auto flex size-11 items-center justify-center rounded-2xl bg-accent/15 text-accent ring-1 ring-accent/25">
+              <Sparkles size={20} />
+            </span>
+            <div className="space-y-1">
+              <p className="text-sm font-semibold">Your Smart Nutrition Coach</p>
+              <p className="text-xs text-zinc-400">
+                Ask about meals, milk pack comparisons, protein oats, whey, budget swaps, or 100% atta bread combos.
+              </p>
+            </div>
+            <div className="flex flex-wrap justify-center gap-1.5 pt-1">
+              {['High-protein dinner?', 'Budget protein ideas', 'Milk options?', 'Bread or toast?'].map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  className="rounded-full bg-white/5 px-3 py-1.5 text-xs text-zinc-200 ring-1 ring-white/10 hover:bg-accent/15 hover:text-accent"
+                  onClick={() => void ask(s)}
+                >
+                  {s}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {chronological.map((m, idx) => {
+          const isLatest = idx === chronological.length - 1
+          return (
+            <div key={`${m.ts}-${idx}`} className="space-y-2">
+              <div className="ml-10 flex justify-end">
+                <p className="rounded-2xl rounded-tr-sm bg-accent/20 px-3.5 py-2 text-sm text-zinc-100 ring-1 ring-accent/25">
+                  {m.q}
+                </p>
+              </div>
+              <div className="surface-raised mr-4 space-y-2 rounded-2xl rounded-tl-sm p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium ${SOURCE_META[m.source].className}`}>
+                    {m.source === 'smart' ? <Zap size={10} /> : <Sparkles size={10} />}
+                    {SOURCE_META[m.source].label}
+                  </span>
+                </div>
+                <p className="whitespace-pre-wrap text-sm leading-relaxed text-zinc-100">{m.a}</p>
+                {m.meal && (
+                  <div className="surface space-y-2 rounded-xl p-2.5">
+                    <p className="text-xs font-medium text-zinc-300">{m.meal}</p>
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        disabled={logging}
+                        className="btn btn-primary !min-h-8 !px-3 text-xs"
+                        onClick={() => void logSuggestedMeal(m.meal!)}
+                      >
+                        <Plus size={13} /> Log to {wanted || detectCurrentSlot()}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-ghost !min-h-8 !px-2.5 text-xs"
+                        onClick={() => window.dispatchEvent(new CustomEvent(APP_LOG_EVENT, { detail: m.meal }))}
+                      >
+                        <SlidersHorizontal size={12} /> Customize
+                      </button>
+                      {isLatest && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          className="btn btn-ghost !min-h-8 !px-2.5 text-xs"
+                          onClick={() => void ask(`Suggest a different option instead of: ${m.meal}`)}
+                        >
+                          <RefreshCw size={12} /> Try another
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )
+        })}
+
+        {busy && (
+          <div className="surface-raised mr-8 space-y-2 rounded-2xl rounded-tl-sm p-3.5">
+            <div className="h-3 w-20 animate-pulse rounded-full bg-white/10" />
+            <div className="h-3 w-5/6 animate-pulse rounded-full bg-white/10" />
+            <div className="h-3 w-2/3 animate-pulse rounded-full bg-white/10" />
+          </div>
+        )}
+        <div ref={endRef} />
+      </div>
+
+      {note && <p role="status" className="text-xs text-zinc-400">{note}</p>}
+
+      {/* Compact bottom composer */}
+      <div className="surface space-y-2 rounded-2xl p-2.5">
+        <div className="flex items-center justify-between gap-2 overflow-x-auto">
+          <div className="flex gap-1" role="group" aria-label="Target meal">
+            {SLOT_LABELS.map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                aria-pressed={wanted === s.id}
+                className={`min-h-7 rounded-full px-2.5 text-[11px] font-medium transition ${
+                  wanted === s.id ? 'bg-accent text-[#03150e]' : 'bg-white/5 text-zinc-400 hover:text-zinc-200'
+                }`}
+                onClick={() => setWanted(wanted === s.id ? '' : s.id)}
+              >
+                {s.short}
+              </button>
+            ))}
+          </div>
+          <div className="flex gap-1" role="group" aria-label="Coach language">
+            {(['Auto', 'English', 'Hinglish', 'Hindi'] as const).map((l) => (
+              <button
+                key={l}
+                type="button"
+                aria-pressed={lang === l}
+                className={`min-h-7 rounded-full px-2 text-[11px] transition ${
+                  lang === l ? 'text-accent ring-1 ring-accent/60' : 'text-zinc-500 hover:text-zinc-300'
+                }`}
+                onClick={() => {
+                  localStorage.setItem('coachLang', l)
+                  setLang(l)
+                }}
+              >
+                {l === 'English' ? 'EN' : l}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex gap-1.5 overflow-x-auto">
+          {smartChips.map((chip) => (
+            <button
+              key={chip}
+              type="button"
+              disabled={busy}
+              className="shrink-0 rounded-full bg-white/5 px-2.5 py-1 text-[11px] text-zinc-300 ring-1 ring-white/10 hover:text-accent"
+              onClick={() => void ask(chip)}
+            >
+              {chip}
+            </button>
+          ))}
+        </div>
+
+        <form
+          className="flex items-center gap-2"
+          onSubmit={(e) => {
+            e.preventDefault()
+            void ask(q)
+          }}
+        >
+          <input
+            className="field min-w-0 flex-1 !rounded-full !py-2.5 !text-sm"
+            maxLength={300}
+            aria-label="Ask the coach"
+            placeholder={lang === 'Hinglish' ? 'Coach se poocho…' : lang === 'Hindi' ? 'कोच से पूछें…' : 'Ask your coach…'}
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+          />
+          {busy ? (
+            <button
+              type="button"
+              aria-label="Cancel"
+              className="btn btn-ghost !min-h-10 !w-10 !rounded-full !p-0"
+              onClick={() => abort.current?.abort()}
+            >
+              <Square size={15} />
+            </button>
+          ) : (
+            <button
+              type="submit"
+              aria-label="Send question"
+              disabled={!q.trim()}
+              className="btn btn-primary icon-spring !min-h-10 !w-10 !rounded-full !p-0"
+            >
+              <ArrowUp size={17} />
+            </button>
+          )}
+        </form>
+      </div>
+    </div>
   )
 }
 
@@ -75,15 +834,19 @@ export function Recipe() {
 
 export function Templates({ date, meal, items }: { date: string; meal: Parameters<typeof addEntries>[1]; items: Portion[] }) {
   const [, redraw] = useState(0)
+  const [saved, setSaved] = useState(false)
   const [list, setList] = [JSON.parse(localStorage.getItem('templates') ?? '[]') as { name: string; items: Portion[] }[],
     (t: unknown) => { localStorage.setItem('templates', JSON.stringify(t)); redraw((v) => v + 1) }]
   if (items.length) {
     return (
-      <button type="button" className="min-h-10 text-xs text-zinc-400 underline" onClick={(e) => {
+      <button type="button" className="inline-flex min-h-10 items-center gap-1 text-xs text-zinc-400 underline" onClick={() => {
         const name = items.map((i) => i.name).join(', ').slice(0, 40)
         setList([{ name, items: items.map(({ name, unit, servings, gramsPerUnit, per, showGrams, confidence, custom }) => ({ name, unit, servings, gramsPerUnit, per, showGrams, confidence, custom })) }, ...list.filter((t) => t.name !== name)].slice(0, 20))
-        e.currentTarget.textContent = 'Saved as template ✓'
-      }}>Save as template</button>
+        setSaved(true)
+        window.setTimeout(() => setSaved(false), 1800)
+      }}>
+        {saved ? <><Check size={13} className="text-accent" /> Saved as template</> : 'Save as template'}
+      </button>
     )
   }
   return (
@@ -94,100 +857,6 @@ export function Templates({ date, meal, items }: { date: string; meal: Parameter
           <button type="button" className="min-h-10 px-3 text-zinc-500" aria-label={`Delete template ${t.name}`} onClick={() => setList(list.filter((x) => x !== t && x.name !== t.name))}>×</button>
         </span>
       ))}
-    </div>
-  )
-}
-
-function Ask({ context }: { context: string }) {
-  const [q, setQ] = useState('')
-  const [answer, setAnswer] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [meal, setMeal] = useState('')
-  const [full, setFull] = useState(false)
-  const [wanted, setWanted] = useState('')
-  const [chat, setChat] = useState<{ q: string; a: string }[]>(() => { try { return JSON.parse(localStorage.getItem('coachChat') ?? '[]') as { q: string; a: string }[] } catch { return [] } })
-  const [note, setNote] = useState('')
-  const abort = useRef<AbortController | null>(null)
-  async function logMeal() {
-    setNote('Adding…')
-    try {
-      const ai = (await db.settings.get('main'))!.ai
-      const h = new Date().getHours()
-      const slot = h >= 4 && h < 11 ? 'breakfast' : h >= 11 && h < 16 ? 'lunch' : h >= 18 && h < 23 ? 'dinner' : 'snacks'
-      const target = (wanted || slot) as typeof slot
-      const items = (await parseFood({ mode: 'text', input: meal, mealType: slot, ai })).items.map(fromItem)
-      if (!items.length || items.some((i) => sanity(i)?.block)) return setNote('Couldn’t add this safely. Log it from the + button.')
-      await addEntries(dateKey(), target, items)
-      setMeal(''); setNote(`Added to ${target}. Swipe left on an item to remove it.`)
-    } catch {
-      setNote('Couldn’t add it. Try again.')
-    }
-  }
-  const [lang, setLang] = useState(() => localStorage.getItem('coachLang') ?? 'Auto')
-  const chips = lang === 'Hinglish' ? ['Dinner mein kya khaun?', 'Sasta protein batao'] : lang === 'Hindi' ? ['रात के खाने में क्या खाऊँ?', 'सस्ता प्रोटीन बताओ'] : ['High-protein dinner?', 'Budget protein ideas']
-  async function ask(question: string) {
-    if (!question.trim() || busy) return
-    setBusy(true); setAnswer(''); setMeal(''); setNote('')
-    const control = new AbortController()
-    abort.current = control
-    try {
-      const ai = (await db.settings.get('main'))!.ai
-      const reply = await askCoach({ signal: control.signal, input: `${context}\n${lang === 'Auto' ? '' : `Reply in ${lang}. `}${wanted ? `Meal: ${wanted}. ` : ''}Question: ${question}`.slice(0, 2000), mealType: 'snacks', ai })
-      setAnswer(reply.answer); setMeal(reply.meal ?? '')
-      const next = [{ q: question, a: reply.answer }, ...chat].slice(0, 20)
-      localStorage.setItem('coachChat', JSON.stringify(next)); setChat(next)
-    } catch (e) {
-      if (!control.signal.aborted) setAnswer(e instanceof Error ? e.message : 'Coach didn’t reply.')
-    } finally {
-      setBusy(false)
-    }
-  }
-  return (
-    <div className={full ? 'fixed inset-0 z-[60] space-y-2 overflow-y-auto bg-black p-4 pb-10' : 'my-2 space-y-2'}>
-      <button type="button" className="btn btn-ghost w-full" onClick={() => setFull(!full)}>{full ? '✕ Close chat' : '⤢ Expand to full chat'}</button>
-      {full && <p className="text-xs text-zinc-500">{context.split(' Already')[0]}</p>}
-      <div className="flex gap-1 overflow-x-auto">
-        {['breakfast', 'lunch', 'dinner', 'snacks'].map((s) => (
-          <button key={s} type="button" aria-pressed={wanted === s} className={`min-h-9 rounded-full px-3 text-xs ${wanted === s ? 'bg-accent text-black' : 'bg-raised'}`} onClick={() => setWanted(wanted === s ? '' : s)}>{s}</button>
-        ))}
-      </div>
-      <div className="flex gap-1" aria-label="Coach language">
-        {['Auto', 'English', 'Hinglish', 'Hindi'].map((l) => (
-          <button key={l} type="button" aria-pressed={lang === l} className={`min-h-8 rounded-full px-2 text-xs ${lang === l ? 'text-accent ring-1 ring-accent' : 'text-zinc-500'}`} onClick={() => { localStorage.setItem('coachLang', l); setLang(l) }}>{l}</button>
-        ))}
-      </div>
-      <div className="flex gap-2 overflow-x-auto">
-        {chips.map((s) => (
-          <button key={s} type="button" disabled={busy} className="min-h-9 shrink-0 rounded-full bg-raised px-3 text-xs" onClick={() => void ask(s)}>{s}</button>
-        ))}
-      </div>
-      <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); void ask(q) }}>
-        <input className="field" maxLength={300} aria-label="Ask the coach" placeholder={lang === 'Hinglish' ? 'Coach se poocho' : lang === 'Hindi' ? 'कोच से पूछें' : 'Ask your coach'} value={q} onChange={(e) => setQ(e.target.value)} />
-        <button type="submit" className="btn btn-primary" disabled={busy || !q.trim()}>{busy ? '…' : 'Ask'}</button>
-      </form>
-      {busy && <div className="h-16 animate-pulse rounded-2xl bg-raised motion-reduce:animate-none" />}
-      {busy && <button type="button" className="btn btn-ghost w-full" onClick={() => abort.current?.abort()}>Cancel</button>}
-      {answer && <p role="status" className="whitespace-pre-wrap rounded-2xl rounded-tl-sm bg-raised p-3">{answer}</p>}
-      {meal && <button type="button" className="btn btn-primary w-full" disabled={note === 'Adding…'} onClick={() => void logMeal()}>+ Log this meal<span className="block text-xs font-normal">{meal}</span></button>}
-      {meal && <button type="button" className="btn btn-ghost w-full" onClick={() => window.dispatchEvent(new CustomEvent('thali:log', { detail: meal }))}>Customize before logging</button>}
-      {meal && <button type="button" className="btn btn-ghost w-full" disabled={busy} onClick={() => void ask(`Suggest a different option instead of: ${meal}`)}>Try another option</button>}
-      <div className="flex gap-2 overflow-x-auto">
-        {['Quick, under 10 min', 'Budget', 'Indian home food', 'High protein', 'Low carb'].map((c) => (
-          <button key={c} type="button" disabled={busy} className="min-h-9 shrink-0 rounded-full border border-line px-3 text-xs" onClick={() => void ask(`Suggest a meal: ${c}.`)}>{c}</button>
-        ))}
-      </div>
-      {note && <p role="status" className="text-xs text-zinc-400">{note}</p>}
-      {chat.length > 0 && (
-        <details>
-          <summary className="min-h-9 text-xs text-zinc-500">Chat history ({chat.length})</summary>
-          <div className="max-h-64 space-y-2 overflow-y-auto">
-            {chat.map((c, n) => (
-              <div key={n}><p className="ml-8 rounded-2xl bg-accent/15 p-2 text-right">{c.q}</p><p className="mr-4 mt-1 rounded-2xl bg-raised p-2">{c.a}</p></div>
-            ))}
-          </div>
-          <button type="button" className="min-h-9 text-xs text-red-300" onClick={() => { localStorage.removeItem('coachChat'); setChat([]) }}>Clear history</button>
-        </details>
-      )}
     </div>
   )
 }

@@ -1,10 +1,30 @@
 import { useEffect, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { ChevronLeft, ChevronRight, Droplet, Footprints, Plus, Settings as Gear, Trash2 } from 'lucide-react'
+import {
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Cookie,
+  Droplet,
+  Dumbbell,
+  Footprints,
+  Lock,
+  Moon,
+  Plus,
+  RotateCcw,
+  Settings as Gear,
+  ShieldCheck,
+  ShoppingBasket,
+  Sun,
+  Sunrise,
+  Trash2,
+} from 'lucide-react'
 import { MEALS, type Meal } from '../../shared/schema.ts'
 import { fiberGoal, mealName } from '../lib/prefs.ts'
 import {
   effectiveStrideCm,
+  estimateActiveMinutes,
   estimateStepCalories,
   formatDistance,
   getDistanceUnit,
@@ -17,39 +37,81 @@ import { DayScore, Usual } from '../components/Smart.tsx'
 import { CountUp } from '../components/CountUp.tsx'
 import { WeekStrip } from '../components/WeekStrip.tsx'
 import { Coach, Templates } from '../components/Extras.tsx'
-import { addEntries, addWater, db, type Entry } from '../lib/db.ts'
+import { GrocerySheet } from '../components/GrocerySheet.tsx'
+import { HealthScreeningModal } from '../components/HealthScreeningModal.tsx'
+import { addEntries, addWater, db, saveGoals, type Entry } from '../lib/db.ts'
+import { loadHealthProfile, type HealthProfile } from '../lib/healthProfile.ts'
+import { recordFoodPick } from '../lib/foodHabits.ts'
+import { isWorkoutBurnEnabled, summarizeDayTraining } from '../lib/recoverySync.ts'
 import { addDays, dayTitle } from '../lib/date.ts'
 import type { Profile, Targets } from '../lib/goals.ts'
-import { displayQty, displayUnit, round, sum, totals } from '../lib/nutrition.ts'
+import { round, displayQty, displayUnit, sum, totals } from '../lib/nutrition.ts'
 import { formatCount } from '../lib/app.ts'
+import { getMealTimeStatus, isMealTimeLockEnabled, MEAL_WINDOWS } from '../lib/mealTime.ts'
+
+const MEAL_VISUAL: Record<Meal, { Icon: typeof Sunrise; tint: string }> = {
+  breakfast: { Icon: Sunrise, tint: 'bg-amber-500/16 text-amber-300' },
+  lunch: { Icon: Sun, tint: 'bg-emerald-500/16 text-emerald-300' },
+  dinner: { Icon: Moon, tint: 'bg-indigo-500/18 text-indigo-300' },
+  snacks: { Icon: Cookie, tint: 'bg-pink-500/16 text-pink-300' },
+}
 
 function Ring({ consumed, target, protein, carbs, fat }: { consumed: number; target: number; protein: number; carbs: number; fat: number }) {
   const r = 84
   const c = 2 * Math.PI * r
   const left = target - round(consumed)
   const over = left < 0
+  const pct = target > 0 ? Math.min(999, Math.round((consumed / target) * 100)) : 0
   return (
-    <div className="relative mx-auto size-72">
+    <div className="relative mx-auto size-[14.25rem]">
       <svg viewBox="0 0 200 200" className="size-full -rotate-90" aria-hidden="true">
-        <circle cx="100" cy="100" r={r} fill="none" strokeWidth="8" className="stroke-zinc-800" />
+        <defs>
+          <linearGradient id="dietroCalGrad" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor="var(--color-accent)" />
+            <stop offset="100%" stopColor="color-mix(in srgb, var(--color-accent) 68%, #38bdf8)" />
+          </linearGradient>
+        </defs>
+        <circle cx="100" cy="100" r={r} fill="none" strokeWidth="9" className="stroke-white/10" />
         {consumed > 0 && (
-          <circle cx="100" cy="100" r={r} fill="none" strokeWidth="8" strokeLinecap="round"
-            className={`transition-[stroke-dashoffset] duration-500 ${over ? 'stroke-carbs' : 'stroke-accent'}`}
-            strokeDasharray={c} strokeDashoffset={c * (1 - Math.min(1, consumed / target))} />
+          <circle
+            cx="100"
+            cy="100"
+            r={r}
+            fill="none"
+            strokeWidth="9"
+            strokeLinecap="round"
+            stroke={over ? '#c98500' : 'url(#dietroCalGrad)'}
+            className="transition-[stroke-dashoffset] duration-700 ease-out"
+            strokeDasharray={c}
+            strokeDashoffset={c * (1 - Math.min(1, consumed / (target || 1)))}
+          />
         )}
-        {([[80, protein, '#3987e5'], [72, carbs, '#c98500'], [64, fat, '#ec4899']] as const).map(([rad, part, color]) => (
-          <g key={rad} fill="none" strokeWidth="6">
-            <circle cx="100" cy="100" r={rad} stroke={color} opacity="0.18" />
-            {part > 0 && <circle cx="100" cy="100" r={rad} stroke={color} strokeLinecap="round" className="transition-[stroke-dashoffset] duration-700 motion-reduce:transition-none"
-              strokeDasharray={2 * Math.PI * rad} strokeDashoffset={2 * Math.PI * rad * (1 - Math.min(1, part))} />}
+        {([[73, protein, '#3987e5'], [63.5, carbs, '#d99100'], [54, fat, '#ec4899']] as const).map(([rad, part, color]) => (
+          <g key={rad} fill="none" strokeWidth="5">
+            <circle cx="100" cy="100" r={rad} stroke={color} opacity="0.14" />
+            {part > 0 && (
+              <circle
+                cx="100"
+                cy="100"
+                r={rad}
+                stroke={color}
+                strokeLinecap="round"
+                className="transition-[stroke-dashoffset] duration-700 ease-out motion-reduce:transition-none"
+                strokeDasharray={2 * Math.PI * rad}
+                strokeDashoffset={2 * Math.PI * rad * (1 - Math.min(1, part))}
+              />
+            )}
           </g>
         ))}
       </svg>
       <div className="absolute inset-0 grid place-content-center text-center tabular-nums">
-        <p className="text-3xl font-bold tabular-nums"><CountUp value={round(consumed)} /></p>
-        <p className="text-sm text-zinc-500">/ {target} kcal</p>
-        <p className={`mt-1 text-sm font-semibold ${over ? 'text-carbs' : 'text-accent'}`}>
-          {over ? `${-left} over` : `${left} remaining`}
+        <p className="text-[11px] font-medium text-zinc-400">{pct}% of goal</p>
+        <p className="mt-0.5 text-[2.4rem] leading-none font-bold tracking-[-0.04em] text-white tabular-nums">
+          <CountUp value={round(consumed)} />
+        </p>
+        <p className="mt-1 text-[11px] text-zinc-400">of {formatCount(target)} kcal</p>
+        <p className={`mt-1.5 text-[11px] font-semibold ${over ? 'text-carbs' : 'text-accent'}`}>
+          {over ? `${formatCount(-left)} kcal over` : `${formatCount(left)} kcal left`}
         </p>
       </div>
     </div>
@@ -57,30 +119,51 @@ function Ring({ consumed, target, protein, carbs, fat }: { consumed: number; tar
 }
 
 function Bar({ label, value, target, color }: { label: string; value: number; target: number; color: string }) {
+  const overAmt = round(value) - target
   return (
-    <div className="min-w-0">
-      <p className="text-xs text-zinc-400">{label}</p>
-      <p className="text-sm font-bold tabular-nums">{round(value)}<span className="font-normal text-zinc-500">/{target}g</span>
-        </p>
-      <p className="h-4 truncate text-xs text-carbs tabular-nums">{round(value) > target ? `+${round(value) - target}g` : ''}</p>
-      <div role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={target} aria-valuenow={Math.min(target, round(value))}
-        className="mt-1 h-1.5 overflow-hidden rounded-full bg-raised">
-        <div className="h-full rounded-full" style={{ background: color, width: `${target ? Math.min(100, (value / target) * 100) : 0}%` }} />
+    <div className="min-w-0 px-1">
+      <div className="flex items-baseline justify-between gap-1">
+        <p className="text-xs font-medium text-zinc-400">{label}</p>
+        <span className={`text-[11px] font-semibold tabular-nums ${overAmt > 0 ? 'text-carbs' : 'text-zinc-400'}`}>
+          {round(value)}<span className="font-normal text-zinc-500">/{target}g</span>
+        </span>
+      </div>
+      <div
+        role="progressbar"
+        aria-label={label}
+        aria-valuemin={0}
+        aria-valuemax={target}
+        aria-valuenow={Math.min(target, round(value))}
+        className="mt-2 h-1.5 overflow-hidden rounded-full bg-black/40"
+      >
+        <div
+          className="h-full rounded-full transition-[width] duration-500"
+          style={{ background: color, width: `${target ? Math.min(100, (value / target) * 100) : 0}%` }}
+        />
       </div>
     </div>
   )
 }
 
-export function Today({ date, today, targets, profile, onDate, onLog, onEdit, onSettings, onActivity }: {
+export function Today({ date, today, targets, profile, onDate, onLog, onGuardMeal, onEdit, onSettings, onActivity }: {
   date: string; today: string; targets: Targets; profile: Profile
-  onDate: (d: string) => void; onLog: (m: Meal) => void; onEdit: (e: Entry) => void; onSettings: () => void; onActivity: (tab?: HealthTab) => void
+  onDate: (d: string) => void; onLog: (m: Meal) => void; onGuardMeal: (m: Meal, action: () => void) => void; onEdit: (e: Entry) => void; onSettings: () => void; onActivity: (tab?: HealthTab) => void
 }) {
   const entries = useLiveQuery(() => db.entries.where('date').equals(date).sortBy('createdAt'), [date])
   const water = useLiveQuery(async () => (await db.water.get(date))?.ml ?? 0, [date]) ?? 0
   const daySteps = useLiveQuery(() => db.stepLogs.where('date').equals(date).toArray(), [date]) ?? []
   const goal = useLiveQuery(() => db.dayGoals.get(date), [date])
   const before = useLiveQuery(() => db.entries.where('date').equals(addDays(date, -1)).sortBy('createdAt'), [date])
+  const recentWorkouts = useLiveQuery(() => db.workoutSessions.orderBy('startedAt').reverse().limit(12).toArray(), [])
   const [removed, setRemoved] = useState<Entry | null>(null)
+  const [showGrocery, setShowGrocery] = useState(false)
+  const [healthProfile, setHealthProfile] = useState<HealthProfile>(loadHealthProfile)
+  const [showDietScreening, setShowDietScreening] = useState(false)
+  const [nowTs, setNowTs] = useState(() => Date.now())
+  useEffect(() => {
+    const id = window.setInterval(() => setNowTs(Date.now()), 30_000)
+    return () => window.clearInterval(id)
+  }, [])
   useEffect(() => {
     if (!removed) return
     const id = window.setTimeout(() => setRemoved(null), 5000)
@@ -99,8 +182,12 @@ export function Today({ date, today, targets, profile, onDate, onLog, onEdit, on
   const distanceKm = daySteps.filter((s) => s.date === date).reduce((acc, s) => acc + (s.distanceKm ?? stepsToKm(s.steps, strideCm)), 0)
   const activeBurn = daySteps.filter((s) => s.date === date).reduce((acc, s) => acc + (s.calories ?? estimateStepCalories(s.steps, profile.weightKg, strideCm)), 0)
   const burnEnabled = isStepBurnEnabled()
+  const workoutBurnEnabled = isWorkoutBurnEnabled()
+  const recovery = summarizeDayTraining(recentWorkouts ?? [], date)
+  const workoutBurn = workoutBurnEnabled && recovery ? recovery.caloriesBurned : 0
   const baseCalorieTarget = date !== today && goal?.date === date ? goal.calories : targets.calories
-  const calorieTarget = baseCalorieTarget + (burnEnabled ? activeBurn : 0)
+  const calorieTarget = baseCalorieTarget + (burnEnabled ? activeBurn : 0) + workoutBurn
+  const prevDayItems = (before ?? []).filter((e) => e.date === addDays(date, -1))
 
   if (!entries) {
     return (
@@ -111,7 +198,7 @@ export function Today({ date, today, targets, profile, onDate, onLog, onEdit, on
   }
 
   return (
-    <div className="space-y-3 pb-8">
+    <div className="space-y-4 pb-8">
       <header className="flex items-center">
         <button type="button" className="icon-btn" aria-label="Previous day" onClick={() => onDate(addDays(date, -1))}><ChevronLeft /></button>
         <h1 className="min-w-0 flex-1 text-center text-lg font-bold">
@@ -122,134 +209,271 @@ export function Today({ date, today, targets, profile, onDate, onLog, onEdit, on
       </header>
       <WeekStrip date={date} today={today} onDay={onDate} />
 
-      <section className="card" aria-label="Daily summary">
+      <section className="card hero-card space-y-3" aria-label="Daily summary">
         <Ring consumed={total.calories} target={calorieTarget} protein={total.proteinG / (targets.proteinG || 1)} carbs={total.carbsG / (targets.carbsG || 1)} fat={total.fatG / (targets.fatG || 1)} />
-        <div className="mt-4 grid grid-cols-3 gap-3">
+        <div className="grid grid-cols-3 gap-3 border-t border-line pt-3">
           <Bar label="Protein" value={total.proteinG} target={targets.proteinG} color="#3987e5" />
-          <Bar label="Carbs" value={total.carbsG} target={targets.carbsG} color="#c98500" />
+          <Bar label="Carbs" value={total.carbsG} target={targets.carbsG} color="#d99100" />
           <Bar label="Fat" value={total.fatG} target={targets.fatG} color="#ec4899" />
         </div>
-        <p className="mt-2 text-center text-xs text-zinc-500 tabular-nums">
-          Fiber {round(total.fiberG)} / {fiberGoal()} g
-          {burnEnabled && activeBurn > 0 ? ` · +${activeBurn} kcal walking` : ''}
-        </p>
+        <div className="flex items-center gap-3 px-1 text-[11px] text-zinc-400 tabular-nums">
+          <span className="shrink-0">Fiber {round(total.fiberG)} / {fiberGoal()} g</span>
+          <div className="h-1 flex-1 overflow-hidden rounded-full bg-black/35">
+            <div className="h-full rounded-full bg-accent transition-[width] duration-500" style={{ width: `${Math.min(100, (total.fiberG / (fiberGoal() || 1)) * 100)}%` }} />
+          </div>
+          {burnEnabled && activeBurn > 0 && (
+            <span className="shrink-0 font-semibold text-accent">+{activeBurn} kcal walk</span>
+          )}
+        </div>
+        {entries && <DayScore total={total} kcalGoal={calorieTarget} proteinGoal={targets.proteinG} water={water} waterGoal={targets.waterMl} />}
       </section>
 
-      {entries && <DayScore total={total} kcalGoal={calorieTarget} proteinGoal={targets.proteinG} water={water} waterGoal={targets.waterMl} />}
-      {date === today && <Usual date={date} />}
-
-
-      <section className="card !p-3" aria-label="Water">
-        <div className="mb-2 flex items-center gap-2">
-        <Droplet className="shrink-0 text-info" size={20} />
-        <button type="button" className="min-h-9 whitespace-nowrap rounded-lg px-1 text-sm font-bold tabular-nums active:bg-raised" onClick={() => setExact(exact === null ? String(water) : null)}>{water}<span className="font-normal text-zinc-500"> / {targets.waterMl} ml</span></button>
-        {water >= 6_000 && <span className="text-xs text-carbs">Max 6L</span>}
-        {water >= targets.waterMl && <span className="ml-auto text-xs font-semibold text-info">Goal reached ✓</span>}
+      {recovery && (
+        <div className="flex items-center gap-2.5 px-1 text-xs text-zinc-400" aria-label="Workout recovery">
+          <Dumbbell size={14} className="shrink-0 text-info" />
+          <p className="min-w-0 flex-1 truncate">
+            <span className="font-medium text-zinc-200">{recovery.summaryLine}</span>
+            {workoutBurn > 0 ? ` · +${workoutBurn} kcal` : ''}
+          </p>
         </div>
-        {exact !== null && (
-          <form className="mb-2 flex gap-2" onSubmit={(e) => { e.preventDefault(); if (Number(exact) > 6000) return; void addWater(date, Math.round(Number(exact) || 0) - water); setExact(null) }}>
+      )}
+      {entries && list.length === 0 && prevDayItems.length > 0 && (
+        <button
+          type="button"
+          className="btn btn-ghost w-full !min-h-11 justify-between text-sm"
+          onClick={(ev) => {
+            ev.currentTarget.disabled = true
+            navigator.vibrate?.(12)
+            const byMeal = new Map<Meal, Entry[]>()
+            for (const row of prevDayItems) {
+              byMeal.set(row.meal, [...(byMeal.get(row.meal) ?? []), row])
+            }
+            for (const [m, rows] of byMeal.entries()) {
+              const clean = rows.map(({ id, date: _d, meal: _m, createdAt, ...p }) => p)
+              for (const p of clean) recordFoodPick(p, m)
+              void addEntries(date, m, clean)
+            }
+          }}
+        >
+          <span className="flex items-center gap-2"><RotateCcw size={15} className="text-accent" /> Repeat yesterday’s full day</span>
+          <span className="text-xs text-zinc-400 tabular-nums">{round(sum(prevDayItems.map(totals)).calories)} kcal</span>
+        </button>
+      )}
+      {date === today && <Usual date={date} />}
+      {date === today && !healthProfile.diet.completedAt && (
+        <button
+          type="button"
+          onClick={() => setShowDietScreening(true)}
+          className="flex w-full items-center gap-2.5 rounded-2xl border border-line bg-card/60 px-3.5 py-2.5 text-left transition-colors hover:border-accent/40"
+        >
+          <ShieldCheck size={15} className="shrink-0 text-accent" />
+          <span className="min-w-0 flex-1 truncate text-xs text-zinc-300">Add allergies or health conditions (lactose, cholesterol…)</span>
+          <ChevronRight size={15} className="shrink-0 text-zinc-500" />
+        </button>
+      )}
+
+
+      <div className="grid grid-cols-2 gap-2.5">
+        <section className="card flex flex-col justify-between gap-2 !p-3" aria-label="Water">
+          <div className="flex items-start gap-2">
+            <span className="grid size-8 shrink-0 place-items-center rounded-xl bg-info/16 text-info">
+              <Droplet size={16} />
+            </span>
+            <div className="min-w-0 flex-1">
+              <button type="button" className="min-h-6 text-left text-sm font-bold leading-tight text-white tabular-nums active:opacity-80" onClick={() => setExact(exact === null ? String(water) : null)}>
+                {formatCount(water)}<span className="block text-[11px] font-normal text-zinc-400">/ {formatCount(targets.waterMl)} ml</span>
+              </button>
+            </div>
+            {water >= targets.waterMl && (
+              <span className="grid size-5 shrink-0 place-items-center rounded-full bg-info/20 text-info" aria-label="Goal reached">
+                <Check size={12} strokeWidth={3} />
+              </span>
+            )}
+          </div>
+          <div className="h-1.5 overflow-hidden rounded-full bg-black/35">
+            <div className="h-full rounded-full bg-gradient-to-r from-sky-500 to-info transition-[width] duration-300" style={{ width: `${Math.min(100, (water / (targets.waterMl || 1)) * 100)}%` }} />
+          </div>
+          <div className="flex gap-1.5">
+            <button type="button" className="btn btn-ghost !min-h-9 !w-10 !px-0 text-xs" aria-label={`Remove ${cup} ml`} disabled={!water} onClick={() => void addWater(date, -cup)}>−{cup}</button>
+            <button type="button" className="btn btn-ghost flex-1 !min-h-9 !px-2 text-xs" disabled={water >= 6_000} onClick={() => { navigator.vibrate?.(10); void addWater(date, cup) }}>+{cup} ml</button>
+          </div>
+        </section>
+
+        <section className="card flex flex-col justify-between gap-2 !p-3" aria-label="Steps and activity">
+          <div className="flex items-start gap-2">
+            <span className="grid size-8 shrink-0 place-items-center rounded-xl bg-accent/14 text-accent">
+              <Footprints size={16} />
+            </span>
+            <div className="min-w-0 flex-1">
+              <button type="button" className="min-h-6 text-left text-sm font-bold leading-tight text-white tabular-nums active:opacity-80" onClick={() => onActivity('steps')}>
+                {formatCount(stepsToday)}<span className="block text-[11px] font-normal text-zinc-400">/ {formatCount(stepGoal)} steps</span>
+              </button>
+            </div>
+          </div>
+          <div className="h-1.5 overflow-hidden rounded-full bg-black/35" role="progressbar" aria-label="Daily step goal" aria-valuemin={0} aria-valuemax={stepGoal} aria-valuenow={Math.min(stepGoal, stepsToday)}>
+            <div className="h-full rounded-full bg-accent transition-[width] duration-300" style={{ width: `${Math.min(100, (stepsToday / (stepGoal || 1)) * 100)}%` }} />
+          </div>
+          <div className="flex items-center justify-between gap-1 text-[11px] text-zinc-400 tabular-nums">
+            <span className="truncate">{formatDistance(distanceKm, distUnit)} · {estimateActiveMinutes(stepsToday)}m · {activeBurn} kcal</span>
+            <button type="button" className="icon-spring shrink-0 font-semibold text-accent hover:underline" onClick={() => onActivity('walk')}>
+              Walk
+            </button>
+          </div>
+        </section>
+      </div>
+      {exact !== null && (
+        <section className="card !p-3" aria-label="Set exact water">
+          <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (Number(exact) > 6000) return; void addWater(date, Math.round(Number(exact) || 0) - water); setExact(null) }}>
             <input className="field" type="text" inputMode="numeric" maxLength={4} aria-label="Exact water in ml" value={exact}
               onChange={(e) => setExact(e.target.value.replace(/\D/g, '').replace(/^0+(?=\d)/, ''))} />
             <button type="submit" className="btn btn-primary" disabled={Number(exact) > 6000}>Set</button>
             <button type="button" className="btn btn-ghost" onClick={() => { void addWater(date, -water); setExact(null) }}>Reset</button>
           </form>
-        )}
-        {exact !== null && Number(exact) > 6000 && <p role="alert" className="mb-2 text-xs text-red-300">Daily water limit is 6,000 ml</p>}
-        <div className="mb-2 h-1.5 overflow-hidden rounded-full bg-raised">
-          <div className="h-full rounded-full bg-info transition-[width] duration-300" style={{ width: `${Math.min(100, (water / (targets.waterMl || 1)) * 100)}%` }} />
-        </div>
-        <div className="grid grid-cols-[3rem_1fr_1fr] gap-2">
-        <button type="button" className="btn btn-ghost !px-2.5" aria-label={`Remove ${cup} ml`} disabled={!water} onClick={() => void addWater(date, -cup)}>−{cup}</button>
-        <button type="button" className="btn btn-ghost !px-2.5" disabled={water >= 6_000} onClick={() => { navigator.vibrate?.(10); void addWater(date, cup) }}>+{cup}ml</button>
-        <button type="button" className="btn btn-ghost !px-2.5" disabled={water >= 6_000} onClick={() => void addWater(date, cup * 2)}>+{cup * 2}ml</button>
-        </div>
-      </section>
+          {Number(exact) > 6000 && <p role="alert" className="mt-1.5 text-xs text-red-400">Daily water limit is 6,000 ml</p>}
+        </section>
+      )}
 
-      <section className="card !p-3" aria-label="Steps and activity">
-        <div className="mb-2 flex items-center gap-2">
-          <Footprints className="shrink-0 text-accent" size={20} />
+      <div className="space-y-2">
+        <div className="flex items-center justify-between px-1">
+          <h2 className="text-sm font-bold text-zinc-200">Meals</h2>
           <button
             type="button"
-            className="min-h-9 whitespace-nowrap rounded-lg px-1 text-left text-sm font-bold tabular-nums active:bg-raised"
-            onClick={() => onActivity('steps')}
+            className="icon-spring flex min-h-8 items-center gap-1.5 px-1 text-xs font-medium text-zinc-400 hover:text-accent"
+            onClick={() => setShowGrocery(true)}
           >
-            {formatCount(stepsToday)}<span className="font-normal text-zinc-500"> / {formatCount(stepGoal)} steps</span>
-          </button>
-          <button
-            type="button"
-            className="btn btn-ghost ml-auto min-h-9 !px-3 text-xs"
-            onClick={() => onActivity('walk')}
-          >
-            Walk
+            <ShoppingBasket size={14} className="text-accent" />
+            Grocery list
           </button>
         </div>
-        <div className="mb-1.5 h-1.5 overflow-hidden rounded-full bg-raised" role="progressbar" aria-label="Daily step goal" aria-valuemin={0} aria-valuemax={stepGoal} aria-valuenow={Math.min(stepGoal, stepsToday)}>
-          <div className="h-full rounded-full bg-accent transition-[width] duration-300" style={{ width: `${Math.min(100, (stepsToday / (stepGoal || 1)) * 100)}%` }} />
-        </div>
-        <div className="flex items-center justify-between text-xs text-zinc-400 tabular-nums">
-          <span>{formatDistance(distanceKm, distUnit)} · {activeBurn} kcal burned</span>
-          <button type="button" className="font-medium text-accent" onClick={() => onActivity('apps')}>
-            Sync app
-          </button>
-        </div>
-      </section>
 
-      {MEALS.map((meal) => {
-        const items = list.filter((e) => e.meal === meal)
-        const name = mealName(meal)
-        return (
-          <section key={meal} className="card !py-2" aria-label={name}>
-            <div className="flex items-center gap-2">
-              <h2 className="min-w-0 flex-1 font-bold">
-                <button type="button" className="min-h-11 w-full text-left" aria-expanded={!closed.includes(meal)}
-                  onClick={() => setClosed((c) => (c.includes(meal) ? c.filter((m) => m !== meal) : [...c, meal]))}>
-                  {name} {items.length > 0 && <span className="text-xs text-zinc-500">{closed.includes(meal) ? '▸' : '▾'}</span>}
-                  {items.length > 0 && (
-                    <span className="block text-xs font-normal text-zinc-500 tabular-nums">
-                      P {round(sum(items.map(totals)).proteinG)} · C {round(sum(items.map(totals)).carbsG)} · F {round(sum(items.map(totals)).fatG)}
-                    </span>
-                  )}
-                </button>
-              </h2>
-              <span className="text-sm text-zinc-400 tabular-nums">{round(sum(items.map(totals)).calories)} kcal</span>
-              <button type="button" className="icon-btn -mr-2 !text-accent" aria-label={`Add to ${name}`} onClick={() => onLog(meal)}><Plus /></button>
-            </div>
-            {entries && items.length === 0 && (() => {
-              const prev = (before ?? []).filter((e) => e.meal === meal && e.date === addDays(date, -1))
-              return prev.length > 0 && (
-                <button type="button" className="btn btn-ghost mb-1 w-full text-sm"
-                  onClick={(ev) => { ev.currentTarget.disabled = true; void addEntries(date, meal, prev.map(({ id, date: _d, meal: _m, createdAt, ...p }) => p)) }}>
-                  Repeat previous day · {round(sum(prev.map(totals)).calories)} kcal
-                </button>
-              )
-            })()}
-            {entries && <Templates date={date} meal={meal} items={items} />}
-            {items.length > 0 && !closed.includes(meal) && (
-              <ul className="divide-y divide-line border-t border-line">
-                {items.map((e) => (
-                  <li key={e.id} className="flex touch-pan-y items-center gap-1"
-                    onTouchStart={(ev) => { ev.currentTarget.dataset.x = String(ev.touches[0]!.clientX) }}
-                    onTouchEnd={(ev) => {
-                      if (Number(ev.currentTarget.dataset.x) - ev.changedTouches[0]!.clientX < 100) return
-                      navigator.vibrate?.(20)
-                      void db.entries.delete(e.id).then(() => setRemoved(e))
-                    }}>
-                    <button type="button" className="flex min-h-14 min-w-0 flex-1 items-center gap-2 py-1 text-left" onClick={() => onEdit(e)}>
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm font-medium">{e.name}</span>
-                        <span className="block text-xs text-zinc-500 tabular-nums">{displayQty(e)} {displayUnit(e)} · P {round(totals(e).proteinG)}g</span>
+        <section className="card divide-y divide-line !p-0 overflow-hidden" aria-label="Daily meals">
+          {MEALS.map((meal) => {
+            const items = list.filter((e) => e.meal === meal)
+            const mealTotals = sum(items.map(totals))
+            const name = mealName(meal)
+            const isClosed = closed.includes(meal)
+            const { Icon: MealIcon, tint } = MEAL_VISUAL[meal]
+            const lockEnabled = isMealTimeLockEnabled()
+            const timeStatus = getMealTimeStatus(meal, date, today, new Date(nowTs))
+            const isLocked = lockEnabled && (timeStatus === 'passed' || timeStatus === 'early')
+            const win = MEAL_WINDOWS[meal]
+            const windowHint =
+              timeStatus === 'open'
+                ? `${win.shortLabel} · Open now`
+                : timeStatus === 'passed'
+                  ? `${win.shortLabel} · Closed`
+                  : timeStatus === 'early'
+                    ? `Opens ${win.shortLabel.split('–')[0]!.trim()}`
+                    : win.shortLabel
+            return (
+              <div key={meal} className="px-3.5 py-2" aria-label={name}>
+                <div className="flex items-center gap-2.5">
+                  <span className={`grid size-8 shrink-0 place-items-center rounded-xl ${tint}`} aria-hidden="true">
+                    <MealIcon size={16} />
+                  </span>
+                  <h2 className="min-w-0 flex-1 font-bold">
+                    <button type="button" className="flex min-h-11 w-full flex-col justify-center text-left" aria-expanded={!isClosed}
+                      onClick={() => setClosed((c) => (c.includes(meal) ? c.filter((m) => m !== meal) : [...c, meal]))}>
+                      <span className="flex items-center gap-1.5 text-sm font-semibold text-white">
+                        <span>{name}</span>
+                        {isLocked && (
+                          <Lock size={11} className="shrink-0 text-amber-400/90" aria-label="Time locked" />
+                        )}
+                        {items.length > 0 && (
+                          <ChevronDown size={13} className={`text-zinc-400 transition-transform duration-200 ${isClosed ? '-rotate-90' : ''}`} />
+                        )}
                       </span>
-                      <span className="text-sm tabular-nums">{round(totals(e).calories)}</span>
+                      {items.length > 0 ? (
+                        <span className="flex items-center gap-2 text-[11px] font-normal text-zinc-400 tabular-nums">
+                          <span>P {round(mealTotals.proteinG)}g</span>
+                          <span>C {round(mealTotals.carbsG)}g</span>
+                          <span>F {round(mealTotals.fatG)}g</span>
+                        </span>
+                      ) : (
+                        <span className={`text-[11px] font-normal tabular-nums ${timeStatus === 'open' ? 'text-accent/90' : 'text-zinc-500'}`}>
+                          {lockEnabled ? windowHint : 'Tap + to log'}
+                        </span>
+                      )}
                     </button>
-                    <button type="button" className="icon-btn -mr-2" aria-label={`Delete ${e.name}`} onClick={() => void db.entries.delete(e.id).then(() => setRemoved(e))}><Trash2 size={16} /></button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-        )
-      })}
-      {date === today && entries && <Coach kcalLeft={round(calorieTarget - total.calories)} proteinLeft={round(targets.proteinG - total.proteinG)} />}
+                  </h2>
+                  <span className="text-sm font-medium text-zinc-300 tabular-nums">{round(mealTotals.calories)}</span>
+                  <button
+                    type="button"
+                    className={`icon-btn -mr-2 ${isLocked ? '!text-amber-400/90' : '!text-accent hover:rotate-90'}`}
+                    aria-label={isLocked ? `${name} is time locked — tap to check in` : `Add to ${name}`}
+                    onClick={() => onLog(meal)}
+                  >
+                    {isLocked ? <Lock size={16} /> : <Plus size={19} />}
+                  </button>
+                </div>
+                {entries && items.length === 0 && (() => {
+                  const prev = (before ?? []).filter((e) => e.meal === meal && e.date === addDays(date, -1))
+                  return prev.length > 0 && (
+                    <button type="button" className="mb-1 ml-10.5 text-xs font-medium text-accent hover:underline"
+                      onClick={() => {
+                        onGuardMeal(meal, () => {
+                          const clean = prev.map(({ id, date: _d, meal: _m, createdAt, ...p }) => p)
+                          for (const p of clean) recordFoodPick(p, meal)
+                          void addEntries(date, meal, clean)
+                        })
+                      }}>
+                      Repeat yesterday · {round(sum(prev.map(totals)).calories)} kcal
+                    </button>
+                  )
+                })()}
+                {entries && items.length > 0 && <Templates date={date} meal={meal} items={items} />}
+                {items.length > 0 && !closed.includes(meal) && (
+                  <ul className="mt-1 divide-y divide-line border-t border-line/70 pl-10.5">
+                    {items.map((e) => (
+                      <li key={e.id} className="flex touch-pan-y items-center gap-1"
+                        onTouchStart={(ev) => { ev.currentTarget.dataset.x = String(ev.touches[0]!.clientX) }}
+                        onTouchEnd={(ev) => {
+                          if (Number(ev.currentTarget.dataset.x) - ev.changedTouches[0]!.clientX < 100) return
+                          navigator.vibrate?.(20)
+                          void db.entries.delete(e.id).then(() => setRemoved(e))
+                        }}>
+                        <button type="button" className="flex min-h-12 min-w-0 flex-1 items-center gap-2 py-1 text-left" onClick={() => onEdit(e)}>
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-sm font-medium text-zinc-100">{e.name}</span>
+                            <span className="block text-[11px] text-zinc-500 tabular-nums">{displayQty(e)} {displayUnit(e)} · P {round(totals(e).proteinG)}g</span>
+                          </span>
+                          <span className="text-sm text-zinc-300 tabular-nums">{round(totals(e).calories)}</span>
+                        </button>
+                        <button type="button" className="icon-btn -mr-2" aria-label={`Delete ${e.name}`} onClick={() => void db.entries.delete(e.id).then(() => setRemoved(e))}><Trash2 size={15} /></button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )
+          })}
+        </section>
+      </div>
+      {date === today && entries && (
+        <Coach
+          kcalLeft={round(calorieTarget - total.calories)}
+          proteinLeft={round(targets.proteinG - total.proteinG)}
+          recoveryNote={recovery ? `${recovery.summaryLine}. ${recovery.coachingTip}` : undefined}
+          diet={healthProfile.diet}
+        />
+      )}
+      {showGrocery && <GrocerySheet onClose={() => setShowGrocery(false)} />}
+      {showDietScreening && (
+        <HealthScreeningModal
+          mode="diet"
+          profile={profile}
+          targets={targets}
+          onClose={() => setShowDietScreening(false)}
+          onSaved={(saved) => {
+            setHealthProfile(saved)
+            setShowDietScreening(false)
+          }}
+          onApplyTargets={(nextTargets, fiberGoalG) => {
+            localStorage.setItem('fiberGoal', String(fiberGoalG))
+            void saveGoals(profile, nextTargets)
+          }}
+        />
+      )}
       {removed && (
         <div role="status" className="fixed inset-x-0 bottom-24 z-40 mx-auto flex w-fit items-center gap-3 rounded-full bg-zinc-100 py-1 pr-1 pl-4 text-sm font-semibold text-black">
           Deleted

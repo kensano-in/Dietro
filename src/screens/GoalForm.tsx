@@ -38,6 +38,16 @@ export function GoalForm({ initial, submitLabel, onSave }: {
       )}
       <div className="space-y-4" hidden={hide(1)}>
       <h2 className="font-bold">1. Body</h2>
+      <Field label="Your name (optional)">
+        <input
+          type="text"
+          className="field"
+          maxLength={40}
+          placeholder="e.g. Arjun or Priya"
+          value={profile.name ?? ''}
+          onChange={(e) => set('name', e.target.value)}
+        />
+      </Field>
       <Segmented label="Sex" value={profile.sex} onChange={(v) => set('sex', v)}
         options={[{ id: 'male', label: 'Male' }, { id: 'female', label: 'Female' }]} />
       <div>

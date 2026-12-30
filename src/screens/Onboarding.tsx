@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Check } from 'lucide-react'
 import { Wheel, range } from '../components/Wheel.tsx'
 import { ACTIVITY, computeTargets, type Profile, type Targets } from '../lib/goals.ts'
 import { ageFrom } from '../lib/units.ts'
@@ -35,7 +36,7 @@ export function Onboarding({ onSave }: { onSave: (p: Profile, t: Targets) => voi
         <button key={o.id} type="button" aria-pressed={value === o.id} onClick={() => { navigator.vibrate?.(8); pick(o.id) }}
           className={`flex min-h-16 w-full items-center gap-3 rounded-2xl border px-4 text-left ${value === o.id ? 'border-accent bg-accent/10' : 'border-line bg-card'}`}>
           <span className="flex-1 font-semibold">{o.label}{o.hint && <span className="block text-xs font-normal text-zinc-500">{o.hint}</span>}</span>
-          <span aria-hidden="true" className={`grid size-6 place-content-center rounded-full border text-sm ${value === o.id ? 'border-accent bg-accent text-black' : 'border-zinc-600'}`}>{value === o.id ? '✓' : ''}</span>
+          <span aria-hidden="true" className={`grid size-6 place-content-center rounded-full border text-sm ${value === o.id ? 'border-accent bg-accent text-[#03150e]' : 'border-zinc-600'}`}>{value === o.id ? <Check size={14} strokeWidth={3} /> : null}</span>
         </button>
       ))}
     </div>

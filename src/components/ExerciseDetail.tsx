@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import {
   ArrowLeft,
   BarChart2,
+  Check,
   Clock,
   Lightbulb,
   Pin,
@@ -25,14 +26,28 @@ import {
   getExerciseHistory,
   kgToDisplay,
 } from '../lib/workoutMath.ts'
-import { ExerciseDemoStage } from './ExerciseDemoStage.tsx'
+import {
+  getProgressionHint,
+  getSmartSubstitutes,
+} from '../lib/smartCoach.ts'
+import { ExerciseDemoStage, ExerciseRowThumb } from './ExerciseDemoStage.tsx'
 
 type DetailTab = 'summary' | 'history' | 'howto' | 'standards'
-type ChartMetric = 'heaviest' | '1rm' | 'bestSetVol' | 'sessionVol' | 'totalReps'
+type ChartMetric = 'heaviest' | '1rm' | 'avgWeight' | 'bestSetVol' | 'sessionVol' | 'totalReps'
+type ChartRange = '1M' | '3M' | '6M' | '1Y' | 'All'
+
+const RANGE_DAYS: Record<ChartRange, number | null> = {
+  '1M': 30,
+  '3M': 90,
+  '6M': 180,
+  '1Y': 365,
+  All: null,
+}
 
 const METRIC_LABELS: Record<ChartMetric, string> = {
   heaviest: 'Heaviest Weight',
   '1rm': 'One Rep Max',
+  avgWeight: 'Average Weight',
   bestSetVol: 'Best Set Volume',
   sessionVol: 'Session Volume',
   totalReps: 'Total Reps',
@@ -63,6 +78,7 @@ export function ExerciseDetail({
 }) {
   const [tab, setTab] = useState<DetailTab>('summary')
   const [metric, setMetric] = useState<ChartMetric>('heaviest')
+  const [range, setRange] = useState<ChartRange>('All')
   const [editingNote, setEditingNote] = useState(false)
   const [noteDraft, setNoteDraft] = useState(pinnedNote)
   const [toast, setToast] = useState('')
@@ -80,12 +96,33 @@ export function ExerciseDetail({
     [prs.best1RMKg, bodyWeightKg, exercise.standards],
   )
 
+  const [nowTs] = useState(() => Date.now())
+  const filteredHistory = useMemo(() => {
+    const days = RANGE_DAYS[range]
+    if (!days) return history
+    const cutoff = nowTs - days * 86_400_000
+    return history.filter((p) => p.date >= cutoff)
+  }, [history, range, nowTs])
+
+  const progression = useMemo(
+    () => getProgressionHint(exercise, sessions, unit),
+    [exercise, sessions, unit],
+  )
+  const substitutes = useMemo(
+    () => getSmartSubstitutes(exercise, [], undefined, 4),
+    [exercise],
+  )
+
   const chartPoints = useMemo(() => {
-    return history.slice(-10).map((p) => {
+    return filteredHistory.map((p) => {
       let value: number
       if (metric === 'heaviest') value = kgToDisplay(p.heaviestKg, unit)
       else if (metric === '1rm') value = kgToDisplay(p.best1RMKg, unit)
-      else if (metric === 'bestSetVol') value = kgToDisplay(p.bestSetVolKg, unit)
+      else if (metric === 'avgWeight') {
+        const weighted = p.sets.filter((s) => s.weightKg > 0)
+        const avgKg = weighted.length > 0 ? weighted.reduce((sum, s) => sum + s.weightKg, 0) / weighted.length : 0
+        value = kgToDisplay(avgKg, unit)
+      } else if (metric === 'bestSetVol') value = kgToDisplay(p.bestSetVolKg, unit)
       else if (metric === 'sessionVol') value = kgToDisplay(p.sessionVolKg, unit)
       else value = p.totalReps
       return {
@@ -93,9 +130,17 @@ export function ExerciseDetail({
         value,
       }
     })
-  }, [history, metric, unit])
+  }, [filteredHistory, metric, unit])
 
   const maxChartVal = Math.max(1, ...chartPoints.map((p) => p.value))
+  const peakIdx = useMemo(() => {
+    if (chartPoints.length === 0) return -1
+    let best = 0
+    for (let i = 1; i < chartPoints.length; i++) {
+      if (chartPoints[i]!.value >= chartPoints[best]!.value) best = i
+    }
+    return best
+  }, [chartPoints])
   const [bRatio, iRatio, aRatio, eRatio] = exercise.standards ?? [0.5, 0.85, 1.2, 1.5]
 
   async function shareExercise() {
@@ -115,17 +160,17 @@ export function ExerciseDetail({
 
   return (
     <div role="dialog" aria-modal="true" aria-label={exercise.name} className="fixed inset-0 z-[70] flex flex-col bg-black text-white">
-      <header className="mx-auto w-full max-w-md border-b border-zinc-900 pt-[max(0.75rem,env(safe-area-inset-top))]">
+      <header className="mx-auto w-full max-w-md border-b border-line pt-[max(0.75rem,env(safe-area-inset-top))]">
         <div className="flex min-h-11 items-center gap-2 px-3 pb-2">
-          <button type="button" onClick={onClose} aria-label="Back" className="grid size-10 shrink-0 place-items-center rounded-full text-zinc-200 hover:bg-zinc-900">
+          <button type="button" onClick={onClose} aria-label="Back" className="grid size-10 shrink-0 place-items-center rounded-full text-zinc-200 hover:bg-raised">
             <ArrowLeft size={20} />
           </button>
           <h2 className="min-w-0 flex-1 truncate text-base font-bold text-white">{exercise.name}</h2>
-          <button type="button" onClick={() => void shareExercise()} aria-label="Share exercise" className="grid size-10 shrink-0 place-items-center rounded-full text-zinc-300 hover:bg-zinc-900">
+          <button type="button" onClick={() => void shareExercise()} aria-label="Share exercise" className="grid size-10 shrink-0 place-items-center rounded-full text-zinc-300 hover:bg-raised">
             <Share2 size={18} />
           </button>
         </div>
-        <div className="grid grid-cols-4 border-t border-zinc-900" role="tablist">
+        <div className="grid grid-cols-4 border-t border-line" role="tablist">
           {([
             ['summary', 'Summary'],
             ['history', 'History'],
@@ -139,7 +184,7 @@ export function ExerciseDetail({
               aria-selected={tab === id}
               onClick={() => setTab(id)}
               className={`min-h-11 border-b-2 text-xs font-semibold transition-colors ${
-                tab === id ? 'border-[#2b7fff] text-[#3b82f6]' : 'border-transparent text-zinc-400'
+                tab === id ? 'border-accent text-accent' : 'border-transparent text-zinc-400'
               }`}
             >
               {label}
@@ -162,25 +207,59 @@ export function ExerciseDetail({
                   <> · Secondary: {exercise.secondaryMuscles.map((m) => MUSCLE_META[m].label).join(', ')}</>
                 )}
               </p>
-              <div className="mt-3 flex items-start gap-2 rounded-xl bg-[#141519] p-3 text-xs text-zinc-300 border border-zinc-800/70">
-                <Lightbulb size={15} className="mt-0.5 shrink-0 text-[#3b82f6]" />
+              <div className="mt-3 flex items-start gap-2 rounded-xl bg-card p-3 text-xs text-zinc-300 border border-line">
+                <Lightbulb size={15} className="mt-0.5 shrink-0 text-accent" />
                 <span><strong className="text-white">{getEquipmentTipHeading(exercise.equipment)}</strong> {exercise.tip}</span>
               </div>
             </div>
 
-            {/* Chart Card */}
-            <div className="rounded-2xl border border-zinc-800/80 bg-[#141519] p-4">
+            {/* Smart Progression Cue */}
+            {progression && (
+              <div
+                className={`rounded-2xl border p-3.5 text-xs ${
+                  progression.kind === 'increase_weight'
+                    ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-100'
+                    : progression.kind === 'deload'
+                      ? 'border-rose-500/40 bg-rose-500/10 text-rose-100'
+                      : 'border-accent/40 bg-accent/15 text-zinc-200'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-white">Smart Progression</span>
+                  <span className="font-bold">{progression.label}</span>
+                </div>
+                <p className="mt-1 opacity-85">{progression.detail}</p>
+              </div>
+            )}
+
+            {/* Chart Card with Unlimited History Range */}
+            <div className="rounded-2xl border border-line bg-card p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-zinc-400">{METRIC_LABELS[metric]}</span>
+                <div className="flex gap-0.5 rounded-lg bg-card p-0.5 text-[10px] font-semibold">
+                  {(['1M', '3M', '6M', '1Y', 'All'] as const).map((r) => (
+                    <button
+                      key={r}
+                      type="button"
+                      onClick={() => setRange(r)}
+                      className={`rounded-md px-2 py-1 ${range === r ? 'bg-accent text-[#03150e]' : 'text-zinc-400'}`}
+                    >
+                      {r}
+                    </button>
+                  ))}
+                </div>
+              </div>
               {chartPoints.length === 0 ? (
-                <div className="flex flex-col items-center justify-center py-10 text-zinc-400">
+                <div className="flex flex-col items-center justify-center py-8 text-zinc-400">
                   <BarChart2 size={32} className="mb-2 text-zinc-500" />
-                  <p className="text-sm font-semibold">No data yet</p>
+                  <p className="text-sm font-semibold">No data in {range}</p>
                   <p className="mt-1 text-xs text-zinc-500">Log this exercise in a workout to unlock progression charts.</p>
                 </div>
               ) : (
                 <div className="space-y-2">
                   <div className="flex items-baseline justify-between">
-                    <span className="text-xs font-medium text-zinc-400">{METRIC_LABELS[metric]}</span>
-                    <span className="text-sm font-bold text-[#3b82f6] tabular-nums">
+                    <span className="text-[11px] text-zinc-500">{chartPoints.length} sessions · Peak marked in gold</span>
+                    <span className="text-sm font-bold text-accent tabular-nums">
                       {chartPoints[chartPoints.length - 1]!.value.toLocaleString()} {metric === 'totalReps' ? 'reps' : unit}
                     </span>
                   </div>
@@ -190,7 +269,7 @@ export function ExerciseDetail({
                     {chartPoints.length > 1 && (
                       <polyline
                         fill="none"
-                        stroke="#2b7fff"
+                        stroke="var(--color-accent)"
                         strokeWidth="2.5"
                         strokeLinejoin="round"
                         strokeLinecap="round"
@@ -206,9 +285,11 @@ export function ExerciseDetail({
                     {chartPoints.map((p, idx) => {
                       const x = chartPoints.length === 1 ? 140 : 18 + (idx / Math.max(1, chartPoints.length - 1)) * 244
                       const y = 96 - (p.value / maxChartVal) * 76
+                      const isPeak = idx === peakIdx && p.value > 0
                       return (
                         <g key={`${p.label}-${idx}`}>
-                          <circle cx={x} cy={y} r="4" fill="#2b7fff" />
+                          {isPeak && <circle cx={x} cy={y} r="7" fill="#f59e0b" fillOpacity="0.25" />}
+                          <circle cx={x} cy={y} r={isPeak ? 4.5 : 3.5} fill={isPeak ? '#f59e0b' : 'var(--color-accent)'} />
                           {(idx === 0 || idx === chartPoints.length - 1) && (
                             <text x={x} y="114" textAnchor="middle" fill="#a1a1aa" fontSize="9">
                               {p.label}
@@ -230,7 +311,7 @@ export function ExerciseDetail({
                   type="button"
                   onClick={() => setMetric(m)}
                   className={`shrink-0 whitespace-nowrap rounded-full px-3.5 py-2 text-xs font-semibold transition-colors ${
-                    metric === m ? 'bg-[#2b7fff] text-white' : 'bg-[#18191e] text-zinc-300'
+                    metric === m ? 'bg-accent text-[#03150e]' : 'bg-raised text-zinc-300'
                   }`}
                 >
                   {METRIC_LABELS[m]}
@@ -241,7 +322,7 @@ export function ExerciseDetail({
             {/* Personal Records */}
             <section className="space-y-2.5">
               <h4 className="text-base font-bold text-white">Personal Records</h4>
-              <div className="divide-y divide-zinc-800/70 rounded-2xl border border-zinc-800/80 bg-[#141519] px-4">
+              <div className="divide-y divide-line rounded-2xl border border-line bg-card px-4">
                 <div className="flex items-center gap-2 py-3 text-sm font-semibold text-white">
                   <Trophy size={16} className="text-amber-400" />
                   All time
@@ -263,7 +344,7 @@ export function ExerciseDetail({
             {/* Strength Level */}
             <section className="space-y-2.5">
               <h4 className="text-base font-bold text-white">Strength Level</h4>
-              <div className="rounded-2xl border border-zinc-800/80 bg-[#141519] p-4 space-y-3">
+              <div className="rounded-2xl border border-line bg-card p-4 space-y-3">
                 <div className="flex items-center justify-between text-xs text-zinc-400">
                   <div>
                     <p>Best 1RM</p>
@@ -273,12 +354,12 @@ export function ExerciseDetail({
                   </div>
                   <div className="text-right">
                     <p>Level</p>
-                    <p className="mt-0.5 text-base font-bold text-[#3b82f6]">{strength.tier === 'None' ? '—' : strength.tier}</p>
+                    <p className="mt-0.5 text-base font-bold text-accent">{strength.tier === 'None' ? '—' : strength.tier}</p>
                   </div>
                 </div>
                 <div className="relative h-2.5 overflow-hidden rounded-full bg-zinc-800">
                   <div
-                    className="h-full rounded-full bg-[#2b7fff] transition-all duration-500"
+                    className="h-full rounded-full bg-accent transition-[width] duration-500"
                     style={{ width: `${Math.round(strength.progress * 100)}%` }}
                   />
                 </div>
@@ -290,6 +371,25 @@ export function ExerciseDetail({
                 </div>
               </div>
             </section>
+            {/* Smart Biomechanical Substitutes */}
+            {substitutes.length > 0 && (
+              <section className="space-y-2.5">
+                <h4 className="text-base font-bold text-white">Smart Alternatives</h4>
+                <div className="divide-y divide-line rounded-2xl border border-line bg-card">
+                  {substitutes.map((alt) => (
+                    <div key={alt.id} className="flex items-center gap-3 px-3.5 py-2.5">
+                      <ExerciseRowThumb exercise={alt} size={36} gender={gender} />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-semibold text-white">{alt.name}</p>
+                        <p className="text-xs text-zinc-400">
+                          {MUSCLE_META[alt.primaryMuscle].label} · {EQUIPMENT_META[alt.equipment].label}
+                        </p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
           </div>
         )}
 
@@ -305,7 +405,7 @@ export function ExerciseDetail({
               </div>
             ) : (
               [...history].reverse().map((h) => (
-                <div key={h.sessionId} className="rounded-2xl border border-zinc-800/80 bg-[#141519] p-4 space-y-2.5">
+                <div key={h.sessionId} className="rounded-2xl border border-line bg-card p-4 space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <div>
                       <p className="text-sm font-bold text-white">{h.sessionName}</p>
@@ -313,11 +413,11 @@ export function ExerciseDetail({
                         {new Date(h.date).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}
                       </p>
                     </div>
-                    <span className="text-xs font-semibold text-[#3b82f6] tabular-nums">
+                    <span className="text-xs font-semibold text-accent tabular-nums">
                       {formatVolume(h.sessionVolKg, unit)}
                     </span>
                   </div>
-                  <div className="divide-y divide-zinc-800/60 text-xs">
+                  <div className="divide-y divide-line text-xs">
                     {h.sets.map((s, idx) => (
                       <div key={s.id} className="flex items-center justify-between py-1.5 tabular-nums">
                         <span className="text-zinc-400">Set {idx + 1}{s.type === 'warmup' ? ' (W)' : s.type === 'drop' ? ' (D)' : s.type === 'failure' ? ' (F)' : ''}</span>
@@ -348,7 +448,7 @@ export function ExerciseDetail({
               </ol>
             </div>
 
-            <div className="space-y-2.5 border-t border-zinc-900 pt-4">
+            <div className="space-y-2.5 border-t border-line pt-4">
               <div className="flex items-center justify-between">
                 <h4 className="text-sm font-bold text-white">Pinned exercise notes</h4>
                 <button
@@ -357,7 +457,7 @@ export function ExerciseDetail({
                     if (!editingNote) setNoteDraft(pinnedNote)
                     setEditingNote((v) => !v)
                   }}
-                  className="text-xs font-semibold text-[#3b82f6]"
+                  className="text-xs font-semibold text-accent"
                 >
                   {editingNote ? 'Cancel' : pinnedNote ? 'Edit Note' : 'Add Note'}
                 </button>
@@ -379,15 +479,15 @@ export function ExerciseDetail({
                         setToast('Note pinned')
                       })
                     }}
-                    className="min-h-10 rounded-xl bg-[#2b7fff] px-4 text-xs font-semibold text-white"
+                    className="min-h-10 rounded-xl bg-accent px-4 text-xs font-semibold text-[#03150e]"
                   >
                     Save Note
                   </button>
                 </div>
               ) : pinnedNote ? (
-                <p className="rounded-xl border border-zinc-800 bg-[#141519] p-3 text-sm text-zinc-200">{pinnedNote}</p>
+                <p className="rounded-xl border border-line bg-card p-3 text-sm text-zinc-200">{pinnedNote}</p>
               ) : (
-                <div className="rounded-2xl border border-zinc-800/70 bg-[#141519] py-8 text-center text-zinc-400">
+                <div className="rounded-2xl border border-line bg-card py-8 text-center text-zinc-400">
                   <Pin size={22} className="mx-auto mb-2 text-zinc-500" />
                   <p className="text-xs">Add a note here to see it every time you log this exercise.</p>
                 </div>
@@ -398,7 +498,7 @@ export function ExerciseDetail({
 
         {tab === 'standards' && (
           <div className="space-y-5">
-            <div className="rounded-2xl border border-zinc-800/80 bg-[#141519] p-5 text-center space-y-2">
+            <div className="rounded-2xl border border-line bg-card p-5 text-center space-y-2">
               <div className="mx-auto grid size-14 place-items-center rounded-full bg-emerald-500/20 text-lg font-bold text-emerald-400">
                 {strength.tier === 'None' ? '—' : strength.tier[0]}
               </div>
@@ -408,7 +508,7 @@ export function ExerciseDetail({
               </p>
             </div>
 
-            <div className="divide-y divide-zinc-800/70 rounded-2xl border border-zinc-800/80 bg-[#141519] px-4">
+            <div className="divide-y divide-line rounded-2xl border border-line bg-card px-4">
               {([
                 ['Beginner', bRatio],
                 ['Intermediate', iRatio],
@@ -422,8 +522,8 @@ export function ExerciseDetail({
                     <span className={reached ? 'font-semibold text-emerald-400' : 'text-zinc-300'}>
                       {label} ({mult}× BW)
                     </span>
-                    <span className="font-semibold text-white tabular-nums">
-                      {formatWeight(targetKg, unit)} {reached ? '✓' : ''}
+                    <span className="inline-flex items-center gap-1 font-semibold text-white tabular-nums">
+                      {formatWeight(targetKg, unit)} {reached && <Check size={14} strokeWidth={3} className="text-accent" />}
                     </span>
                   </div>
                 )
@@ -434,12 +534,12 @@ export function ExerciseDetail({
               <button
                 type="button"
                 onClick={() => void shareExercise()}
-                className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#2b7fff] text-sm font-semibold text-white"
+                className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-accent text-sm font-semibold text-[#03150e]"
               >
                 <Share2 size={16} /> Share My Personal Record
               </button>
             ) : (
-              <div className="rounded-xl border border-zinc-800/80 bg-[#141519] px-4 py-3.5 text-center text-xs text-zinc-400">
+              <div className="rounded-xl border border-line bg-card px-4 py-3.5 text-center text-xs text-zinc-400">
                 Log a set in a workout to unlock your Strength Level &amp; PR card.
               </div>
             )}
@@ -452,7 +552,7 @@ export function ExerciseDetail({
           <button
             type="button"
             onClick={onAddExercise}
-            className="min-h-12 w-full rounded-xl bg-[#2b7fff] text-sm font-semibold text-white"
+            className="min-h-12 w-full rounded-xl bg-accent text-sm font-semibold text-[#03150e]"
           >
             Add exercise
           </button>
@@ -460,8 +560,8 @@ export function ExerciseDetail({
       )}
 
       {toast && (
-        <p role="status" className="fixed inset-x-0 bottom-24 z-20 mx-auto w-fit rounded-full bg-zinc-100 px-4 py-2 text-xs font-semibold text-black">
-          ✓ {toast}
+        <p role="status" className="fixed inset-x-0 bottom-24 z-20 mx-auto flex w-fit items-center gap-1.5 rounded-full bg-zinc-100 px-4 py-2 text-xs font-semibold text-black shadow-lg">
+          <Check size={14} strokeWidth={3} className="text-emerald-600" /> {toast}
         </p>
       )}
     </div>

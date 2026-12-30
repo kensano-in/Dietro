@@ -12,8 +12,18 @@ import { BarcodeScannerModal } from './BarcodeScannerModal.tsx'
 import { mealName } from '../lib/prefs.ts'
 import { MAX_DAY_KCAL, sanity } from '../lib/limits.ts'
 import { FoodSearch } from './FoodSearch.tsx'
+import { recordFoodPick } from '../lib/foodHabits.ts'
 import { PortionCard } from './PortionCard.tsx'
 import { Field, NumberInput, Segmented, Sheet } from './ui.tsx'
+import { MealTimeLockModal } from './MealTimeLockModal.tsx'
+import type { Profile } from '../lib/goals.ts'
+import {
+  buildMealTimePrompt,
+  getMealTimeStatus,
+  getOpenMealNow,
+  isMealTimeLockEnabled,
+  type MealTimePrompt,
+} from '../lib/mealTime.ts'
 
 type Tab = 'text' | 'photo' | 'manual'
 type Draft = Portion & { key: number }
@@ -22,11 +32,13 @@ const cap = (s: string) => s[0]!.toUpperCase() + s.slice(1)
 let nextKey = 0
 const draft = (p: Portion): Draft => ({ ...p, key: nextKey++ })
 
-export function LogSheet({ date, initialMeal, ai, userKey, text, onText: setText, onClose, onSaved }: {
-  date: string; initialMeal: Meal; ai: AiSettings; userKey: string; onClose: () => void
+export function LogSheet({ date, today, profile, initialMeal, initiallyUnlocked, ai, userKey, text, onText: setText, onClose, onSaved }: {
+  date: string; today: string; profile: Profile; initialMeal: Meal; initiallyUnlocked?: Meal; ai: AiSettings; userKey: string; onClose: () => void
   text: string; onText: (update: string | ((t: string) => string)) => void; onSaved: (meal: string) => void
 }) {
   const [meal, setMeal] = useState<Meal>(initialMeal)
+  const [unlockedMeals, setUnlockedMeals] = useState<Meal[]>(() => (initiallyUnlocked ? [initiallyUnlocked] : []))
+  const [lockPrompt, setLockPrompt] = useState<{ meal: Meal; prompt: MealTimePrompt } | null>(null)
   const [tab, setTab] = useState<Tab>('text')
   const [photoMode, setPhotoMode] = useState<'image' | 'label_ocr'>('image')
   const [image, setImage] = useState('')
@@ -117,7 +129,9 @@ export function LogSheet({ date, initialMeal, ai, userKey, text, onText: setText
     request.current?.abort()
     setSaving(true)
     try {
-      await addEntries(date, meal, drafts.map(({ key, ...p }) => p))
+      const items = drafts.map(({ key, ...p }) => p)
+      await addEntries(date, meal, items)
+      for (const item of items) recordFoodPick(item, meal)
       onSaved(mealName(meal))
       onClose()
     } catch {
@@ -166,7 +180,37 @@ export function LogSheet({ date, initialMeal, ai, userKey, text, onText: setText
         </>
       }>
       <div className="space-y-3">
-        <Segmented label="Meal" value={meal} onChange={setMeal} options={MEALS.map((m) => ({ id: m, label: mealName(m) }))} />
+        <Segmented
+          label="Meal"
+          value={meal}
+          onChange={(next) => {
+            if (next === meal) return
+            if (!isMealTimeLockEnabled() || unlockedMeals.includes(next)) {
+              setMeal(next)
+              return
+            }
+            const now = new Date()
+            const status = getMealTimeStatus(next, date, today, now)
+            if (status === 'open' || status === 'past_day') {
+              setMeal(next)
+              return
+            }
+            const suggested = getOpenMealNow(now)
+            setLockPrompt({
+              meal: next,
+              prompt: buildMealTimePrompt(
+                next,
+                status,
+                mealName(next),
+                suggested ? mealName(suggested) : null,
+                suggested,
+                profile,
+                now,
+              ),
+            })
+          }}
+          options={MEALS.map((m) => ({ id: m, label: mealName(m) }))}
+        />
         <Segmented label="Logging method" value={tab} onChange={(t) => { setTab(t); setError('') }}
           options={[{ id: 'text', label: 'AI Text' }, { id: 'photo', label: 'Photo / Label' }, { id: 'manual', label: 'Manual' }]} />
 
@@ -240,7 +284,7 @@ export function LogSheet({ date, initialMeal, ai, userKey, text, onText: setText
             onFound={(f) => { setDrafts((d) => [...d, draft(applyPer100(f.name, f.per100))]); setScanning(false) }} />
         )}
 
-        {!text.trim() && !drafts.length && <FoodSearch onAdd={(p) => setDrafts((d) => [...d, draft(p)])} />}
+        {!text.trim() && !drafts.length && <FoodSearch meal={meal} onAdd={(p) => setDrafts((d) => [...d, draft(p)])} />}
 
         <div aria-live="polite">
           {busy && <Busy label={busy} onCancel={cancel} />}
@@ -263,6 +307,22 @@ export function LogSheet({ date, initialMeal, ai, userKey, text, onText: setText
           </section>
         )}
       </div>
+      {lockPrompt && (
+        <MealTimeLockModal
+          prompt={lockPrompt.prompt}
+          onAllowOnce={() => {
+            const target = lockPrompt.meal
+            setUnlockedMeals((prev) => (prev.includes(target) ? prev : [...prev, target]))
+            setMeal(target)
+            setLockPrompt(null)
+          }}
+          onSwitchMeal={(suggested) => {
+            setLockPrompt(null)
+            if (suggested) setMeal(suggested)
+          }}
+          onClose={() => setLockPrompt(null)}
+        />
+      )}
     </Sheet>
   )
 }
@@ -346,7 +406,7 @@ function ManualEntry({ onAdd }: { onAdd: (p: Portion) => void }) {
         </div>
         <div className="flex flex-wrap gap-1">
           {(['g', 'ml', 'piece', 'katori', 'roti', 'bowl', 'scoop'] as const).map((u) => (
-            <button key={u} type="button" aria-pressed={unit === u} className={`min-h-9 rounded-full px-3 text-xs ${unit === u ? 'bg-accent text-black' : 'bg-raised'}`} onClick={() => setUnit(u)}>{u}</button>
+            <button key={u} type="button" aria-pressed={unit === u} className={`min-h-9 rounded-full px-3 text-xs ${unit === u ? 'bg-accent text-[#03150e]' : 'bg-raised'}`} onClick={() => setUnit(u)}>{u}</button>
           ))}
         </div>
         <p className="text-xs text-zinc-500">Macro check (4P + 4C + 9F): {Math.round(4 * macros.proteinG + 4 * macros.carbsG + 9 * macros.fatG)} kcal</p>

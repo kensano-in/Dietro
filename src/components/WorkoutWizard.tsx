@@ -10,6 +10,7 @@ import {
   Home,
   Lightbulb,
   Search,
+  ShieldCheck,
   TrendingUp,
   Warehouse,
 } from 'lucide-react'
@@ -32,6 +33,7 @@ import {
   type WorkoutProgram,
   type WorkoutRoutine,
 } from '../lib/workoutData.ts'
+import { applySafetyToRoutine, buildWorkoutSafetyRules, loadHealthProfile } from '../lib/healthProfile.ts'
 import { FocusMuscleBadge, EquipmentIcon } from './MuscleSvg.tsx'
 
 type WizardStep =
@@ -79,8 +81,8 @@ function RadioRow({
       onClick={onClick}
       className={`flex w-full items-center gap-3.5 rounded-xl border px-4 py-4 text-left transition-colors ${
         selected
-          ? 'border-[#2b7fff] bg-[#2b7fff]/10'
-          : 'border-zinc-800/80 bg-[#141519] hover:border-zinc-700'
+          ? 'border-accent bg-accent/10'
+          : 'border-line bg-card hover:border-accent/40'
       }`}
     >
       {icon && <div className="shrink-0 text-zinc-200">{icon}</div>}
@@ -88,7 +90,7 @@ function RadioRow({
         <div className="flex items-center gap-2">
           <span className="text-base font-semibold text-white">{title}</span>
           {badge && (
-            <span className="rounded-md border border-[#2b7fff]/60 px-2 py-0.5 text-[11px] font-medium text-[#5ea1ff]">
+            <span className="rounded-md border border-accent/60 px-2 py-0.5 text-[11px] font-medium text-accent">
               {badge}
             </span>
           )}
@@ -98,10 +100,10 @@ function RadioRow({
       <span
         aria-hidden="true"
         className={`grid size-5 shrink-0 place-items-center rounded-full border-2 transition-colors ${
-          selected ? 'border-[#2b7fff]' : 'border-zinc-600'
+          selected ? 'border-accent' : 'border-zinc-500'
         }`}
       >
-        {selected && <span className="size-2.5 rounded-full bg-[#2b7fff]" />}
+        {selected && <span className="size-2.5 rounded-full bg-accent" />}
       </span>
     </button>
   )
@@ -117,14 +119,14 @@ function UnitToggle<T extends string>({
   onChange: (v: T) => void
 }) {
   return (
-    <div className="grid grid-cols-2 rounded-xl border border-zinc-800 bg-[#0b0c0f] p-0.5">
+    <div className="grid grid-cols-2 rounded-xl border border-line bg-card p-0.5">
       {options.map((o) => (
         <button
           key={o.id}
           type="button"
           onClick={() => onChange(o.id)}
           className={`min-h-10 whitespace-nowrap rounded-[10px] px-3 text-sm font-semibold transition-colors ${
-            value === o.id ? 'bg-[#2b7fff] text-white' : 'text-zinc-400 hover:text-zinc-200'
+            value === o.id ? 'bg-accent text-[#03150e]' : 'text-zinc-400 hover:text-zinc-200'
           }`}
         >
           {o.label}
@@ -279,7 +281,10 @@ export function WorkoutWizard({
 
   function finishGuided() {
     const stamped = { ...programObj, createdAt: Date.now() }
-    const routines = generatePersonalizedRoutines(stamped)
+    const workoutScreening = loadHealthProfile().workout
+    const routines = generatePersonalizedRoutines(stamped).map((r) =>
+      applySafetyToRoutine(r, workoutScreening, stamped.equipment),
+    )
     onComplete(stamped, routines)
   }
 
@@ -307,12 +312,12 @@ export function WorkoutWizard({
                 Close
               </button>
             ) : (
-              <button type="button" onClick={goBack} aria-label="Back" className="grid size-10 place-items-center -ml-2 rounded-full text-zinc-200 hover:bg-zinc-900">
+              <button type="button" onClick={goBack} aria-label="Back" className="grid size-10 place-items-center -ml-2 rounded-full text-zinc-200 hover:bg-raised">
                 <ArrowLeft size={22} />
               </button>
             )}
             {step === 'mode' && (
-              <button type="button" onClick={finishSelfBuilt} className="text-sm font-semibold text-[#3b82f6]">
+              <button type="button" onClick={finishSelfBuilt} className="text-sm font-semibold text-accent">
                 Skip
               </button>
             )}
@@ -322,7 +327,7 @@ export function WorkoutWizard({
               {GUIDED_BAR_STEPS.map((s, i) => (
                 <span
                   key={s}
-                  className={`h-1 rounded-full transition-colors ${i <= barIndex ? 'bg-[#2b7fff]' : 'bg-zinc-800'}`}
+                  className={`h-1 rounded-full transition-colors ${i <= barIndex ? 'bg-accent' : 'bg-zinc-800'}`}
                 />
               ))}
             </div>
@@ -354,7 +359,7 @@ export function WorkoutWizard({
 
         {step === 'health' && (
           <div className="flex min-h-[60vh] flex-col items-center justify-center text-center">
-            <div className="mb-6 grid size-20 place-items-center rounded-3xl bg-[#2b7fff]/15 text-[#2b7fff]">
+            <div className="mb-6 grid size-20 place-items-center rounded-3xl bg-accent/15 text-accent">
               <HeartPulse size={40} />
             </div>
             <h2 className="text-2xl font-bold">On-Device Health Sync</h2>
@@ -381,19 +386,19 @@ export function WorkoutWizard({
             <div className="grid grid-cols-3 gap-3 pt-6">
               <label className="space-y-1 text-center">
                 <span className="text-xs text-zinc-400">Day</span>
-                <select value={birthDay} onChange={(e) => setBirthDay(Number(e.target.value))} className="w-full rounded-xl border border-zinc-800 bg-[#141519] px-3 py-4 text-center text-lg font-semibold text-white">
+                <select value={birthDay} onChange={(e) => setBirthDay(Number(e.target.value))} className="w-full rounded-xl border border-line bg-card px-3 py-4 text-center text-lg font-semibold text-white">
                   {DAYS.map((d) => <option key={d} value={d}>{d}</option>)}
                 </select>
               </label>
               <label className="space-y-1 text-center">
                 <span className="text-xs text-zinc-400">Month</span>
-                <select value={birthMonth} onChange={(e) => setBirthMonth(Number(e.target.value))} className="w-full rounded-xl border border-zinc-800 bg-[#141519] px-3 py-4 text-center text-lg font-semibold text-white">
+                <select value={birthMonth} onChange={(e) => setBirthMonth(Number(e.target.value))} className="w-full rounded-xl border border-line bg-card px-3 py-4 text-center text-lg font-semibold text-white">
                   {MONTHS.map((m, i) => <option key={m} value={i + 1}>{m}</option>)}
                 </select>
               </label>
               <label className="space-y-1 text-center">
                 <span className="text-xs text-zinc-400">Year</span>
-                <select value={birthYear} onChange={(e) => setBirthYear(Number(e.target.value))} className="w-full rounded-xl border border-zinc-800 bg-[#141519] px-3 py-4 text-center text-lg font-semibold text-white">
+                <select value={birthYear} onChange={(e) => setBirthYear(Number(e.target.value))} className="w-full rounded-xl border border-line bg-card px-3 py-4 text-center text-lg font-semibold text-white">
                   {YEARS.map((y) => <option key={y} value={y}>{y}</option>)}
                 </select>
               </label>
@@ -425,7 +430,7 @@ export function WorkoutWizard({
                   step={0.5}
                   value={weightKg}
                   onChange={(e) => setWeightKg(Number(e.target.value))}
-                  className="h-2 w-full cursor-pointer appearance-none rounded-lg bg-zinc-800 accent-[#2b7fff]"
+                  className="h-2 w-full cursor-pointer appearance-none rounded-lg bg-zinc-800 accent-accent"
                 />
                 <div className="mt-3 flex justify-between px-0.5" aria-hidden="true">
                   {Array.from({ length: 25 }).map((_, i) => (
@@ -454,7 +459,7 @@ export function WorkoutWizard({
                     max={220}
                     value={heightCm}
                     onChange={(e) => setHeightCm(Number(e.target.value))}
-                    className="mt-8 h-2 w-full cursor-pointer appearance-none rounded-lg bg-zinc-800 accent-[#2b7fff]"
+                    className="mt-8 h-2 w-full cursor-pointer appearance-none rounded-lg bg-zinc-800 accent-accent"
                   />
                 </>
               ) : (
@@ -464,7 +469,7 @@ export function WorkoutWizard({
                     <select
                       value={ftIn.ft}
                       onChange={(e) => setHeightCm(Math.round((Number(e.target.value) * 12 + ftIn.inch) * 2.54))}
-                      className="w-full rounded-xl border border-zinc-800 bg-[#141519] px-3 py-4 text-center text-xl font-bold text-white"
+                      className="w-full rounded-xl border border-line bg-card px-3 py-4 text-center text-xl font-bold text-white"
                     >
                       {[4, 5, 6, 7].map((f) => <option key={f} value={f}>{f} ft</option>)}
                     </select>
@@ -474,7 +479,7 @@ export function WorkoutWizard({
                     <select
                       value={ftIn.inch}
                       onChange={(e) => setHeightCm(Math.round((ftIn.ft * 12 + Number(e.target.value)) * 2.54))}
-                      className="w-full rounded-xl border border-zinc-800 bg-[#141519] px-3 py-4 text-center text-xl font-bold text-white"
+                      className="w-full rounded-xl border border-line bg-card px-3 py-4 text-center text-xl font-bold text-white"
                     >
                       {Array.from({ length: 12 }, (_, i) => i).map((inch) => <option key={inch} value={inch}>{inch} in</option>)}
                     </select>
@@ -555,7 +560,7 @@ export function WorkoutWizard({
               type="button"
               onClick={() => setFocus('balanced')}
               className={`w-full rounded-xl border px-4 py-4 text-left text-base font-semibold transition-colors ${
-                focus === 'balanced' ? 'border-[#2b7fff] bg-[#2b7fff]/10 text-white' : 'border-zinc-800 bg-[#141519] text-zinc-200'
+                focus === 'balanced' ? 'border-accent bg-accent/10 text-white' : 'border-line bg-card text-zinc-200'
               }`}
             >
               Balanced Program
@@ -614,14 +619,14 @@ export function WorkoutWizard({
                 value={eqSearch}
                 onChange={(e) => setEqSearch(e.target.value)}
                 placeholder="Search equipment"
-                className="w-full rounded-xl border border-zinc-800 bg-[#141519] py-2.5 pr-3 pl-10 text-sm text-white placeholder:text-zinc-500 focus:border-[#2b7fff] focus:outline-none"
+                className="w-full rounded-xl border border-line bg-card py-2.5 pr-3 pl-10 text-sm text-white placeholder:text-zinc-500 focus:border-accent focus:outline-none"
               />
             </div>
             <div className="space-y-5">
               {filteredEqGroups.map((grp) => (
                 <div key={grp.title} className="space-y-2">
                   <h3 className="text-sm font-semibold text-zinc-300">{grp.title}</h3>
-                  <div className="divide-y divide-zinc-800/70">
+                  <div className="divide-y divide-line">
                     {grp.items.map((item) => {
                       const on = equipmentChecked.has(item.id)
                       return (
@@ -634,14 +639,23 @@ export function WorkoutWizard({
                             else next.add(item.id)
                             setEquipmentChecked(next)
                           }}
-                          className="flex min-h-13 w-full items-center gap-3 py-2.5 text-left"
+                          className="flex min-h-14 w-full items-center gap-3 py-2.5 text-left"
                         >
-                          <EquipmentIcon id={item.equipment} size={20} className="shrink-0 text-zinc-300" />
+                          <span
+                            aria-hidden="true"
+                            className={`grid size-9 shrink-0 place-items-center rounded-[10px] border transition-colors ${
+                              on
+                                ? 'border-accent/45 bg-accent/12 text-accent'
+                                : 'border-line bg-card text-zinc-300'
+                            }`}
+                          >
+                            <EquipmentIcon id={item.id} size={20} />
+                          </span>
                           <span className="flex-1 text-sm font-medium text-white">{item.label}</span>
                           <span
                             aria-hidden="true"
                             className={`grid size-5 shrink-0 place-items-center rounded-[6px] border transition-colors ${
-                              on ? 'border-[#2b7fff] bg-[#2b7fff] text-white' : 'border-zinc-600'
+                              on ? 'border-accent bg-accent text-[#03150e]' : 'border-zinc-600'
                             }`}
                           >
                             {on && <Check size={14} strokeWidth={3} />}
@@ -666,7 +680,7 @@ export function WorkoutWizard({
                   cx="100"
                   cy="100"
                   r={ringRadius}
-                  stroke="#2b7fff"
+                  stroke="var(--color-accent)"
                   strokeWidth="14"
                   strokeLinecap="round"
                   strokeDasharray={ringCirc}
@@ -688,17 +702,17 @@ export function WorkoutWizard({
             </div>
 
             <div className="grid grid-cols-2 gap-3">
-              <div className="rounded-2xl bg-[#141519] p-4 border border-zinc-800/80">
+              <div className="card">
                 <p className="text-xs text-zinc-400">Goal</p>
                 <p className="mt-1 text-base font-bold text-white">{GOAL_LABELS[goal]}</p>
                 <Dumbbell size={18} className="mt-3 text-zinc-300" />
               </div>
-              <div className="rounded-2xl bg-[#141519] p-4 border border-zinc-800/80">
+              <div className="card">
                 <p className="text-xs text-zinc-400">Equipment</p>
                 <p className="mt-1 text-base font-bold text-white">{LOC_LABELS[location]}</p>
                 <Building2 size={18} className="mt-3 text-zinc-300" />
               </div>
-              <div className="rounded-2xl bg-[#141519] p-4 border border-zinc-800/80">
+              <div className="card">
                 <p className="text-xs text-zinc-400">Level</p>
                 <p className="mt-1 text-base font-bold text-white">{EXP_LABELS[experience]}</p>
                 <div className="mt-3 flex gap-1.5" aria-hidden="true">
@@ -707,27 +721,50 @@ export function WorkoutWizard({
                       key={i}
                       className={`h-3.5 flex-1 rounded-sm ${
                         i < (experience === 'beginner' ? 1 : experience === 'intermediate' ? 2 : 3)
-                          ? 'bg-[#2b7fff]'
-                          : 'bg-zinc-700'
+                          ? 'bg-accent'
+                          : 'bg-line'
                       }`}
                     />
                   ))}
                 </div>
               </div>
-              <div className="rounded-2xl bg-[#141519] p-4 border border-zinc-800/80">
+              <div className="card">
                 <p className="text-xs text-zinc-400">Workouts/week</p>
                 <p className="mt-1 text-base font-bold text-white tabular-nums">{daysPerWeek}</p>
                 <div className="mt-3 grid grid-cols-7 gap-1" aria-hidden="true">
                   {[0, 1, 2, 3, 4, 5, 6].map((i) => (
-                    <span key={i} className={`h-3.5 rounded-sm ${i < daysPerWeek ? 'bg-[#2b7fff]' : 'bg-zinc-700'}`} />
+                    <span key={i} className={`h-3.5 rounded-sm ${i < daysPerWeek ? 'bg-accent' : 'bg-line'}`} />
                   ))}
                 </div>
               </div>
             </div>
 
+            {(() => {
+              const ws = loadHealthProfile().workout
+              if (!ws.hasDisability && !ws.hasHealthIssue && ws.activityHoursPerWeek < 3) return null
+              const rules = buildWorkoutSafetyRules(ws)
+              return (
+                <section className="rounded-2xl border border-accent/35 bg-accent/10 p-4 space-y-2">
+                  <div className="flex items-center gap-2">
+                    <ShieldCheck size={17} className="shrink-0 text-accent" aria-hidden="true" />
+                    <h3 className="text-sm font-bold text-white">Safety Profile Applied</h3>
+                  </div>
+                  <p className="text-xs text-zinc-300">
+                    Intensity cap: <strong className="text-white capitalize">{rules.intensityCap}</strong>
+                    {` · min rest ${rules.minRestSec}s · ${rules.volumeMultiplier < 1 ? 'reduced volume' : 'standard volume'}`}
+                  </p>
+                  {rules.medicalClearanceRequired && (
+                    <p className="text-[11px] text-amber-300">
+                      Medical clearance recommended before increasing load or heart rate.
+                    </p>
+                  )}
+                </section>
+              )
+            })()}
+
             <section className="space-y-2.5">
               <h3 className="text-base font-bold text-white">Training Strategy</h3>
-              <div className="divide-y divide-zinc-800/70 rounded-2xl border border-zinc-800/80 bg-[#141519] px-4">
+              <div className="card divide-y divide-line !py-0">
                 <div className="flex gap-3 py-3.5">
                   <TrendingUp size={18} className="mt-0.5 shrink-0 text-zinc-200" />
                   <div>
@@ -745,7 +782,7 @@ export function WorkoutWizard({
                 <div className="flex gap-3 py-3.5">
                   <Lightbulb size={18} className="mt-0.5 shrink-0 text-zinc-200" />
                   <div>
-                    <p className="text-sm font-semibold text-white">Form & Logging Tips</p>
+                    <p className="text-sm font-semibold text-white">Form &amp; Logging Tips</p>
                     <p className="text-xs text-zinc-400">Pinned exercise cues and step-by-step instructions for every lift.</p>
                   </div>
                 </div>
@@ -754,16 +791,16 @@ export function WorkoutWizard({
 
             <section className="space-y-2.5">
               <h3 className="text-base font-bold text-white">Proven Progress</h3>
-              <div className="rounded-2xl border border-zinc-800/80 bg-[#141519] p-4">
+              <div className="card">
                 <p className="text-sm font-bold text-white">Structured Training</p>
                 <p className="mt-1 text-xs text-zinc-400">Consistent volume tracking beats guesswork over time.</p>
                 <svg viewBox="0 0 280 110" className="mt-4 w-full" aria-hidden="true">
-                  <line x1="16" y1="95" x2="268" y2="95" stroke="#27272a" strokeWidth="1" />
+                  <line x1="16" y1="95" x2="268" y2="95" stroke="currentColor" strokeOpacity="0.18" strokeWidth="1" />
                   <path d="M16 95 Q110 72 260 66" fill="none" stroke="#71717a" strokeWidth="2.5" strokeLinecap="round" />
-                  <path d="M16 95 Q95 45 260 18" fill="none" stroke="#2b7fff" strokeWidth="3" strokeLinecap="round" />
+                  <path d="M16 95 Q95 45 260 18" fill="none" stroke="var(--color-accent)" strokeWidth="3" strokeLinecap="round" />
                   <circle cx="260" cy="66" r="4" fill="#71717a" />
-                  <circle cx="260" cy="18" r="5" fill="#2b7fff" />
-                  <text x="195" y="14" fill="#5ea1ff" fontSize="10" fontWeight="600">With {APP_NAME} Plan</text>
+                  <circle cx="260" cy="18" r="5" fill="var(--color-accent)" />
+                  <text x="195" y="14" fill="var(--color-accent)" fontSize="10" fontWeight="600">With {APP_NAME} Plan</text>
                   <text x="205" y="83" fill="#a1a1aa" fontSize="10">Without</text>
                 </svg>
               </div>
@@ -774,18 +811,18 @@ export function WorkoutWizard({
 
       {/* Footer CTA */}
       {step !== 'preparing' && (
-        <footer className="mx-auto w-full max-w-md border-t border-zinc-900 bg-black px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))]">
+        <footer className="mx-auto w-full max-w-md border-t border-line bg-black px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))]">
           {step === 'health' ? (
             <div className="space-y-2.5">
-              <button type="button" onClick={() => setStep('gender')} className="min-h-12 w-full rounded-xl bg-[#2b7fff] text-sm font-semibold text-white">
+              <button type="button" onClick={() => setStep('gender')} className="min-h-12 w-full rounded-xl bg-accent text-sm font-semibold text-[#03150e]">
                 Got it, Continue
               </button>
-              <button type="button" onClick={() => setStep('gender')} className="min-h-11 w-full rounded-xl bg-[#18191e] text-sm font-semibold text-zinc-200">
+              <button type="button" onClick={() => setStep('gender')} className="min-h-11 w-full rounded-xl bg-raised text-sm font-semibold text-zinc-200">
                 Not Now
               </button>
             </div>
           ) : step === 'summary' ? (
-            <button type="button" onClick={finishGuided} className="min-h-12 w-full rounded-xl bg-[#2b7fff] text-sm font-semibold text-white">
+            <button type="button" onClick={finishGuided} className="min-h-12 w-full rounded-xl bg-accent text-sm font-semibold text-[#03150e]">
               Save Program ({daysPerWeek} Routines)
             </button>
           ) : (
@@ -809,7 +846,7 @@ export function WorkoutWizard({
                   const idx = order.indexOf(step)
                   if (idx >= 0 && idx < order.length - 1) setStep(order[idx + 1]!)
                 }}
-                className="min-h-12 w-full rounded-xl bg-[#2b7fff] text-sm font-semibold text-white active:scale-[0.99]"
+                className="min-h-12 w-full rounded-xl bg-accent text-sm font-semibold text-[#03150e] active:scale-[0.99]"
               >
                 Continue
               </button>

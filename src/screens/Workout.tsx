@@ -2,23 +2,31 @@ import { useEffect, useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import {
   ArrowRight,
+  BarChart3,
+  Calculator,
+  Check,
+  ChevronDown,
   ChevronRight,
   ChevronUp,
-  ClipboardList,
+  Compass,
+  Copy,
   Dumbbell,
+  HeartPulse,
   Play,
   Plus,
-  Search,
+  Ruler,
+  Share2,
+  ShieldAlert,
   Sparkles,
   Trash2,
-  X,
 } from 'lucide-react'
 import { db } from '../lib/db.ts'
+import { renderWorkoutShareCard, shareOrDownloadBlob, workoutShareFilename } from '../lib/shareCard.ts'
 import type { Profile } from '../lib/goals.ts'
 import {
-  EXPLORE_TEMPLATES,
   MUSCLE_META,
   findExercise,
+  generatePersonalizedRoutines,
   makeId,
   makeSets,
   type ExerciseDef,
@@ -28,6 +36,13 @@ import {
   type WorkoutRoutine,
   type WorkoutSession,
 } from '../lib/workoutData.ts'
+import {
+  applySafetyToRoutine,
+  buildWorkoutSafetyRules,
+  getScienceLiftingGuide,
+  loadHealthProfile,
+  type HealthProfile,
+} from '../lib/healthProfile.ts'
 import {
   formatClockTimer,
   formatVolume,
@@ -40,17 +55,31 @@ import {
   setWorkoutWeightUnit,
   type ActiveWorkoutDraft,
 } from '../lib/workoutMath.ts'
+import {
+  analyzeRoutineQuality,
+  buildSmartRecoveredSession,
+  computeMuscleRecovery,
+  duplicateRoutine,
+} from '../lib/smartCoach.ts'
 import { ActiveWorkout } from '../components/ActiveWorkout.tsx'
+import { BodyMeasurementsSheet } from '../components/BodyMeasurementsSheet.tsx'
 import { ExerciseDetail } from '../components/ExerciseDetail.tsx'
 import { ExerciseLibrary } from '../components/ExerciseLibrary.tsx'
+import { ExploreHub } from '../components/ExploreHub.tsx'
+import { HealthScreeningModal } from '../components/HealthScreeningModal.tsx'
+import { ProAnalyticsSheet } from '../components/ProAnalyticsSheet.tsx'
+import { WarmupPlateCalculator } from '../components/WarmupPlateCalculator.tsx'
 import { WorkoutWizard } from '../components/WorkoutWizard.tsx'
 
 const nowMs = () => Date.now()
 
 export function Workout({ profile }: { profile: Profile }) {
-  const routines = useLiveQuery(async () => (await db.workoutRoutines.toArray()).sort((a, b) => b.updatedAt - a.updatedAt), []) ?? []
-  const sessions = useLiveQuery(async () => (await db.workoutSessions.toArray()).sort((a, b) => b.startedAt - a.startedAt), []) ?? []
-  const customExercises = useLiveQuery(() => db.customExercises.toArray(), []) ?? []
+  const routinesRaw = useLiveQuery(async () => (await db.workoutRoutines.toArray()).sort((a, b) => b.updatedAt - a.updatedAt), [])
+  const sessionsRaw = useLiveQuery(async () => (await db.workoutSessions.toArray()).sort((a, b) => b.startedAt - a.startedAt), [])
+  const customExercisesRaw = useLiveQuery(() => db.customExercises.toArray(), [])
+  const routines = useMemo(() => routinesRaw ?? [], [routinesRaw])
+  const sessions = useMemo(() => sessionsRaw ?? [], [sessionsRaw])
+  const customExercises = useMemo(() => customExercisesRaw ?? [], [customExercisesRaw])
   const noteRows = useLiveQuery(() => db.exerciseNotes.toArray(), [])
   const latestWeightKg = useLiveQuery(async () => (await db.weights.orderBy('date').last())?.kg ?? null, [])
 
@@ -61,10 +90,16 @@ export function Workout({ profile }: { profile: Profile }) {
 
   const [unit, setUnit] = useState<WeightUnitPref>(getWorkoutWeightUnit)
   const [program, setProgram] = useState<WorkoutProgram | null>(loadWorkoutProgram)
+  const [healthProfile, setHealthProfile] = useState<HealthProfile>(loadHealthProfile)
+  const [showScreening, setShowScreening] = useState(() => loadHealthProfile().workout.completedAt === null)
   const [draft, setDraft] = useState<ActiveWorkoutDraft | null>(loadActiveWorkoutDraft)
   const [showActive, setShowActive] = useState(false)
   const [showWizard, setShowWizard] = useState(false)
   const [showExplore, setShowExplore] = useState(false)
+  const [showAnalytics, setShowAnalytics] = useState(false)
+  const [showMeasurements, setShowMeasurements] = useState(false)
+  const [showPlateCalc, setShowPlateCalc] = useState(false)
+  const [folderFilter, setFolderFilter] = useState<string>('All')
   const [showLibraryFor, setShowLibraryFor] = useState<'none' | 'active' | 'routine'>('none')
   const [editingRoutine, setEditingRoutine] = useState<WorkoutRoutine | null>(null)
   const [detailExercise, setDetailExercise] = useState<ExerciseDef | null>(null)
@@ -199,27 +234,76 @@ export function Workout({ profile }: { profile: Profile }) {
     setToast('Routine saved')
   }
 
-  async function addTemplate(tplId: string) {
-    const tpl = EXPLORE_TEMPLATES.find((t) => t.id === tplId)
-    if (!tpl) return
-    const now = nowMs()
-    const routine: WorkoutRoutine = {
-      id: makeId('routine'),
-      name: tpl.name,
-      subtitle: tpl.subtitle,
-      source: 'template',
-      createdAt: now,
-      updatedAt: now,
-      exercises: tpl.exercises.map((e) => ({
-        id: makeId('we'),
-        exerciseId: e.id,
-        restSec: e.restSec,
-        sets: makeSets(e.sets, e.reps, 0, false),
-      })),
-    }
-    await db.workoutRoutines.put(routine)
+  async function saveCatalogRoutine(routine: WorkoutRoutine) {
+    const adapted = applySafetyToRoutine(routine, healthProfile.workout, program?.equipment)
+    const wasAdapted = adapted.subtitle !== routine.subtitle || adapted.exercises.length !== routine.exercises.length
+      || adapted.exercises.some((ex, i) => ex.exerciseId !== routine.exercises[i]?.exerciseId)
+    await db.workoutRoutines.put(adapted)
+    setToast(wasAdapted ? `Saved ${adapted.name} (safety-adapted)` : `Saved ${adapted.name}`)
+  }
+
+  async function saveCatalogProgram(nextRoutines: WorkoutRoutine[], title: string) {
+    const adapted = nextRoutines.map((r) => applySafetyToRoutine(r, healthProfile.workout, program?.equipment))
+    const anyAdapted = adapted.some((r, ri) => {
+      const orig = nextRoutines[ri]!
+      return r.subtitle !== orig.subtitle || r.exercises.length !== orig.exercises.length
+        || r.exercises.some((ex, i) => ex.exerciseId !== orig.exercises[i]?.exerciseId)
+    })
+    await db.workoutRoutines.bulkPut(adapted)
     setShowExplore(false)
-    setToast(`Added ${tpl.name}`)
+    setToast(anyAdapted ? `Added ${title} (${adapted.length} safety-adapted)` : `Added ${title} (${adapted.length} routines)`)
+  }
+
+  function startSmartCoachSession() {
+    const recovery = computeMuscleRecovery(sessions, customExercises)
+    const built = buildSmartRecoveredSession(recovery, program?.equipment ?? null, customExercises)
+    const adapted = applySafetyToRoutine(
+      {
+        id: 'smart_temp',
+        name: built.name,
+        subtitle: built.subtitle,
+        exercises: built.exercises,
+        source: 'user',
+        createdAt: nowMs(),
+        updatedAt: nowMs(),
+      },
+      healthProfile.workout,
+      program?.equipment,
+    )
+    const now = nowMs()
+    setTickNow(now)
+    setDraft({
+      name: adapted.name,
+      startedAt: now,
+      exercises: adapted.exercises,
+    })
+    setShowAnalytics(false)
+    setShowActive(true)
+    setToast(`${adapted.name} ready`)
+  }
+
+  async function handleScreeningSaved(saved: HealthProfile, rebuildRoutines?: boolean) {
+    setHealthProfile(saved)
+    setShowScreening(false)
+    if (rebuildRoutines && program) {
+      const rebuilt = generatePersonalizedRoutines(program).map((r) =>
+        applySafetyToRoutine(r, saved.workout, program.equipment),
+      )
+      await db.transaction('rw', db.workoutRoutines, async () => {
+        const oldProgram = await db.workoutRoutines.where('source').equals('program').toArray()
+        if (oldProgram.length > 0) await db.workoutRoutines.bulkDelete(oldProgram.map((r) => r.id))
+        await db.workoutRoutines.bulkPut(rebuilt)
+      })
+      setToast(`Safety profile saved · ${rebuilt.length} routines adapted`)
+    } else {
+      setToast('Workout safety profile saved')
+    }
+  }
+
+  async function handleDuplicateRoutine(r: WorkoutRoutine) {
+    const copy = duplicateRoutine(r)
+    await db.workoutRoutines.put(copy)
+    setToast(`Duplicated ${r.name}`)
   }
 
   async function handleWizardComplete(nextProgram: WorkoutProgram, generated: WorkoutRoutine[]) {
@@ -284,6 +368,35 @@ export function Workout({ profile }: { profile: Profile }) {
     return labels.slice(0, 3).join(', ')
   }
 
+  const recovery = useMemo(
+    () => computeMuscleRecovery(sessions, customExercises),
+    [sessions, customExercises],
+  )
+  const readyCount = recovery.filter((r) => r.status === 'ready').length
+  const suggestedSmart = useMemo(
+    () => buildSmartRecoveredSession(recovery, program?.equipment ?? null, customExercises),
+    [recovery, program?.equipment, customExercises],
+  )
+  const safetyRules = useMemo(
+    () => buildWorkoutSafetyRules(healthProfile.workout),
+    [healthProfile.workout],
+  )
+  const sciencePrinciples = useMemo(
+    () => getScienceLiftingGuide(program, healthProfile.workout),
+    [program, healthProfile.workout],
+  )
+  const activeFlagCount =
+    (healthProfile.workout.hasDisability ? healthProfile.workout.disabilities.length : 0) +
+    (healthProfile.workout.hasHealthIssue ? healthProfile.workout.injuries.length : 0)
+  const routineFolders = useMemo(
+    () => ['All', ...new Set(routines.map((r) => r.folder).filter((f): f is string => Boolean(f)))],
+    [routines],
+  )
+  const visibleRoutines = useMemo(
+    () => (folderFilter === 'All' ? routines : routines.filter((r) => r.folder === folderFilter)),
+    [routines, folderFilter],
+  )
+
   const totalWorkouts = sessions.length
   const totalVolumeAllTime = sessions.reduce((s, w) => s + w.totalVolumeKg, 0)
 
@@ -292,151 +405,291 @@ export function Workout({ profile }: { profile: Profile }) {
   return (
     <div className={`space-y-4 ${draft && !showActive ? 'pb-24' : ''}`}>
       {/* Header */}
-      <header className="flex items-center justify-between px-1 pt-1">
-        <h1 className="text-2xl font-bold tracking-tight text-white">Workout</h1>
+      <header className="flex items-center justify-between px-0.5 pt-1">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-white">Workout</h1>
+          {totalWorkouts > 0 && (
+            <p className="text-xs text-zinc-400 tabular-nums">
+              {totalWorkouts} session{totalWorkouts === 1 ? '' : 's'} · {formatVolume(totalVolumeAllTime, unit)}
+            </p>
+          )}
+        </div>
         <button
           type="button"
           onClick={() => setShowWizard(true)}
-          className="flex min-h-9 items-center gap-1.5 rounded-xl bg-[#18191e] px-3 text-xs font-semibold text-[#5ea1ff] hover:bg-zinc-800"
+          className="surface-raised icon-spring flex min-h-9 items-center gap-1.5 rounded-xl border border-line px-3 text-xs font-semibold text-accent hover:border-accent/45"
         >
           <Sparkles size={13} /> {program ? 'Program' : 'Setup'}
         </button>
       </header>
 
-      {/* Quick Start Empty Workout */}
+      {/* Primary CTA: Smart Coach Readiness */}
+      <button
+        type="button"
+        onClick={startSmartCoachSession}
+        className="card hero-card icon-spring group flex w-full flex-col gap-2.5 !border-accent/30 !p-4 text-left hover:!border-accent/60"
+      >
+        <div className="flex w-full items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-[11px] font-medium text-accent">
+              Smart Coach · {readyCount}/{recovery.length} fresh
+            </p>
+            <p className="mt-0.5 truncate text-lg font-bold tracking-tight text-white">{suggestedSmart.name}</p>
+            <p className="truncate text-xs text-zinc-400">{suggestedSmart.subtitle}</p>
+          </div>
+          <span className="grid size-10 shrink-0 place-items-center rounded-2xl bg-accent text-[#03150e] transition-transform duration-200 group-hover:scale-105">
+            <Play size={15} fill="currentColor" className="translate-x-0.5" />
+          </span>
+        </div>
+        <div className="flex items-center gap-2.5" aria-hidden="true">
+          <div className="h-1 flex-1 overflow-hidden rounded-full bg-black/35">
+            <div
+              className="h-full rounded-full bg-accent transition-[width] duration-500"
+              style={{ width: `${recovery.length ? Math.round((readyCount / recovery.length) * 100) : 100}%` }}
+            />
+          </div>
+          <span className="text-[11px] font-medium text-zinc-400 tabular-nums">
+            {recovery.length ? Math.round((readyCount / recovery.length) * 100) : 100}% ready
+          </span>
+        </div>
+      </button>
+
+      {/* Quiet secondary action: Empty Freestyle Session */}
       <button
         type="button"
         onClick={startEmptyWorkout}
-        className="flex min-h-14 w-full items-center gap-3 rounded-2xl border border-zinc-800/80 bg-[#141519] px-4 text-left transition-colors hover:border-zinc-700"
+        className="flex min-h-12 w-full items-center gap-3 rounded-2xl border border-line bg-card/70 px-3.5 text-left transition-colors hover:border-accent/40"
       >
-        <Plus size={20} className="shrink-0 text-white" />
-        <span className="text-base font-semibold text-white">Start Empty Workout</span>
+        <Plus size={17} className="shrink-0 text-accent" />
+        <span className="flex-1 text-sm font-semibold text-white">Start Empty Workout</span>
+        <ChevronRight size={16} className="shrink-0 text-zinc-500" />
       </button>
 
-      {/* Routines Actions */}
-      <section className="space-y-3">
-        <div className="flex items-center justify-between px-1">
-          <h2 className="text-lg font-bold text-white">Routines</h2>
-        </div>
-        <div className="grid grid-cols-2 gap-3">
+      {/* Compact Tools Rail */}
+      <section className="grid grid-cols-4 gap-2" aria-label="Workout tools">
+        {[
+          { label: 'Explore', Icon: Compass, tone: 'text-accent', onClick: () => setShowExplore(true) },
+          { label: 'Analytics', Icon: BarChart3, tone: 'text-emerald-400', onClick: () => setShowAnalytics(true) },
+          { label: 'Measure', Icon: Ruler, tone: 'text-violet-300', onClick: () => setShowMeasurements(true) },
+          { label: 'Plates', Icon: Calculator, tone: 'text-amber-300', onClick: () => setShowPlateCalc(true) },
+        ].map(({ label, Icon, tone, onClick }) => (
           <button
+            key={label}
             type="button"
-            onClick={openNewRoutine}
-            className="flex min-h-24 flex-col items-center justify-center gap-2 rounded-2xl border border-zinc-800/80 bg-[#141519] p-4 text-sm font-semibold text-white hover:border-zinc-700"
+            onClick={onClick}
+            className="icon-spring flex flex-col items-center justify-center gap-1 rounded-2xl border border-line bg-card/65 py-2.5 text-center hover:border-zinc-600"
           >
-            <ClipboardList size={22} className="text-zinc-200" />
-            <span>New Routine</span>
+            <Icon size={17} className={tone} />
+            <span className="text-[11px] font-medium text-zinc-200">{label}</span>
           </button>
-          <button
-            type="button"
-            onClick={() => setShowExplore(true)}
-            className="flex min-h-24 flex-col items-center justify-center gap-2 rounded-2xl border border-zinc-800/80 bg-[#141519] p-4 text-sm font-semibold text-white hover:border-zinc-700"
-          >
-            <Search size={22} className="text-zinc-200" />
-            <span>Explore Routines</span>
-          </button>
-        </div>
+        ))}
       </section>
 
-      {/* Saved / Generated Routines */}
-      {routines.length > 0 && (
-        <section className="space-y-2.5">
-          <h3 className="px-1 text-sm font-semibold text-zinc-400">
-            My Routines ({routines.length})
-          </h3>
-          <div className="space-y-2.5">
-            {routines.map((r) => (
-              <div key={r.id} className="space-y-3 rounded-2xl border border-zinc-800/80 bg-[#141519] p-4">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <p className="truncate text-base font-bold text-white">{r.name}</p>
-                      {r.source === 'program' && (
-                        <span className="shrink-0 text-[11px] font-medium text-[#5ea1ff]">Plan</span>
-                      )}
-                    </div>
-                    <p className="mt-0.5 truncate text-xs text-zinc-400">
-                      {r.subtitle || routineMuscleSummary(r) || `${r.exercises.length} exercises`}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      aria-label={`Edit ${r.name}`}
-                      onClick={() => setEditingRoutine(r)}
-                      className="grid size-8 place-items-center rounded-lg text-zinc-400 hover:bg-zinc-800 hover:text-white"
-                    >
-                      <ChevronRight size={17} />
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={`Delete ${r.name}`}
-                      onClick={() => void db.workoutRoutines.delete(r.id)}
-                      className="grid size-8 place-items-center rounded-lg text-zinc-500 hover:bg-zinc-800 hover:text-rose-400"
-                    >
-                      <Trash2 size={15} />
-                    </button>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => startRoutine(r)}
-                  className="flex min-h-10 w-full items-center justify-center gap-2 rounded-xl bg-[#2b7fff] text-sm font-semibold text-white"
-                >
-                  <Play size={14} fill="currentColor" /> Start Routine
-                </button>
+      {/* Safety Profile & Science-Based Lifting Guide */}
+      <details className="rounded-2xl border border-line bg-card/65">
+        <summary className="flex min-h-11 cursor-pointer items-center gap-2.5 px-3.5 py-2 text-left">
+          {safetyRules.medicalClearanceRequired
+            ? <ShieldAlert size={15} className="shrink-0 text-amber-400" />
+            : <HeartPulse size={15} className="shrink-0 text-accent" />}
+          <span className="min-w-0 flex-1 truncate text-xs font-semibold text-zinc-200">
+            Safety &amp; science guide
+            <span className="ml-1.5 font-normal text-zinc-400">
+              {safetyRules.medicalClearanceRequired
+                ? '· Clearance advised'
+                : activeFlagCount > 0
+                  ? `· ${activeFlagCount} active`
+                  : healthProfile.workout.activities.length > 0
+                    ? `· ${healthProfile.workout.activities.length} sport${healthProfile.workout.activities.length === 1 ? '' : 's'}`
+                    : ''}
+            </span>
+          </span>
+          <ChevronDown size={15} className="summary-chevron shrink-0 text-zinc-500" />
+        </summary>
+        <div className="space-y-3 border-t border-line px-3.5 pt-3 pb-3.5 text-xs">
+          {safetyRules.medicalClearanceRequired && (
+            <p className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-2.5 leading-relaxed text-amber-200">
+              One or more flagged conditions warrant clearance from a doctor or physiotherapist before pushing intensity.
+            </p>
+          )}
+          <div className="space-y-1.5">
+            {safetyRules.scienceNotes.map((n, i) => (
+              <p key={i} className="leading-relaxed text-zinc-300">• {n}</p>
+            ))}
+          </div>
+          <div className="space-y-2 border-t border-line pt-2.5">
+            <p className="font-semibold text-zinc-200">Science-based lifting rules</p>
+            {sciencePrinciples.map((p) => (
+              <div key={p.title}>
+                <p className="font-semibold text-white">{p.title}</p>
+                <p className="mt-0.5 leading-relaxed text-zinc-400">{p.detail}</p>
               </div>
             ))}
           </div>
-        </section>
-      )}
+          <button
+            type="button"
+            onClick={() => setShowScreening(true)}
+            className="btn btn-ghost w-full !min-h-9 text-xs"
+          >
+            Edit health &amp; sports screening
+          </button>
+        </div>
+      </details>
 
-      {/* How to get started / Program Setup */}
-      {!program && routines.length === 0 && (
-        <button
-          type="button"
-          onClick={() => setShowWizard(true)}
-          className="flex min-h-14 w-full items-center justify-between gap-3 rounded-2xl border border-[#2b7fff]/40 bg-[#172336] px-4 text-left"
-        >
-          <span className="text-sm font-semibold text-white">How to get started</span>
-          <ArrowRight size={18} className="text-white" />
-        </button>
-      )}
+      {/* Routines */}
+      <section className="space-y-2.5 pt-1">
+        <div className="flex items-center justify-between px-0.5">
+          <h2 className="text-sm font-bold text-zinc-200">
+            Routines {routines.length > 0 ? <span className="font-normal text-zinc-500">({visibleRoutines.length})</span> : ''}
+          </h2>
+          <button
+            type="button"
+            onClick={openNewRoutine}
+            className="icon-spring flex min-h-8 items-center gap-1 text-xs font-semibold text-accent"
+          >
+            <Plus size={14} /> New
+          </button>
+        </div>
+
+        {routineFolders.length > 1 && (
+          <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+            {routineFolders.map((f) => (
+              <button
+                key={f}
+                type="button"
+                onClick={() => setFolderFilter(f)}
+                className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-semibold transition-colors ${
+                  folderFilter === f ? 'bg-accent text-[#03150e]' : 'bg-raised text-zinc-400'
+                }`}
+              >
+                {f}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {routines.length === 0 ? (
+          <button
+            type="button"
+            onClick={() => setShowWizard(true)}
+            className="flex min-h-12 w-full items-center justify-between gap-3 rounded-2xl border border-accent/35 bg-accent/10 px-4 text-left"
+          >
+            <span className="text-sm font-semibold text-white">Build your guided program</span>
+            <ArrowRight size={17} className="text-accent" />
+          </button>
+        ) : (
+          <div className="space-y-2">
+            {visibleRoutines.map((r) => {
+              const quality = analyzeRoutineQuality(r.exercises, customExercises)
+              return (
+                <div key={r.id} className="card space-y-2.5 !p-3.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <p className="truncate text-sm font-bold text-white">{r.name}</p>
+                        {r.exercises.length > 0 && (
+                          <span
+                            title={quality.insights[0]?.text ?? ''}
+                            className={`shrink-0 text-[10px] font-bold ${
+                              quality.grade === 'S' || quality.grade === 'A'
+                                ? 'text-emerald-400'
+                                : 'text-amber-300'
+                            }`}
+                          >
+                            {quality.grade} · {quality.score}
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-0.5 truncate text-xs text-zinc-400">
+                        {r.subtitle || routineMuscleSummary(r) || `${r.exercises.length} exercises`}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-0.5">
+                      <button
+                        type="button"
+                        aria-label={`Duplicate ${r.name}`}
+                        onClick={() => void handleDuplicateRoutine(r)}
+                        className="icon-spring grid size-8 place-items-center rounded-lg text-zinc-400 hover:bg-white/10 hover:text-white"
+                      >
+                        <Copy size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Edit ${r.name}`}
+                        onClick={() => setEditingRoutine(r)}
+                        className="icon-spring grid size-8 place-items-center rounded-lg text-zinc-400 hover:bg-white/10 hover:text-white"
+                      >
+                        <ChevronRight size={16} />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Delete ${r.name}`}
+                        onClick={() => void db.workoutRoutines.delete(r.id)}
+                        className="icon-spring grid size-8 place-items-center rounded-lg text-zinc-500 hover:bg-rose-500/15 hover:text-rose-400"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => startRoutine(r)}
+                    className="btn btn-primary w-full !min-h-10 text-xs"
+                  >
+                    <Play size={13} fill="currentColor" /> Start
+                  </button>
+                </div>
+              )
+            })}
+          </div>
+        )}
+      </section>
 
       {/* Recent Workouts History */}
-      <section className="space-y-2.5 pt-1">
-        <div className="flex items-center justify-between px-1">
-          <h3 className="text-sm font-semibold text-zinc-400">Recent Workouts</h3>
+      <section className="space-y-2 pt-1">
+        <div className="flex items-center justify-between px-0.5">
+          <h3 className="text-sm font-bold text-zinc-200">Recent Workouts</h3>
           {totalWorkouts > 0 && (
-            <span className="text-xs text-zinc-500 tabular-nums">
-              {totalWorkouts} total · {formatVolume(totalVolumeAllTime, unit)}
-            </span>
+            <span className="text-xs text-zinc-500 tabular-nums">{totalWorkouts} total</span>
           )}
         </div>
         {sessions.length === 0 ? (
-          <div className="rounded-2xl border border-zinc-800/70 bg-[#141519] px-4 py-7 text-center">
-            <Dumbbell size={26} className="mx-auto mb-2 text-zinc-500" />
-            <p className="text-sm font-semibold text-zinc-300">No workouts logged yet</p>
-            <p className="mt-1 text-xs text-zinc-500">Start an empty workout or build a guided program above.</p>
+          <div className="rounded-2xl border border-line bg-card/60 px-4 py-6 text-center">
+            <Dumbbell size={20} className="mx-auto mb-2 text-zinc-500" />
+            <p className="text-xs text-zinc-400">No workouts logged yet.</p>
           </div>
         ) : (
-          <div className="space-y-2">
+          <div className="card divide-y divide-line !p-0 overflow-hidden">
             {sessions.slice(0, 8).map((ws) => (
-              <div key={ws.id} className="flex items-center gap-3 rounded-2xl border border-zinc-800/80 bg-[#141519] px-4 py-3">
-                <div className="grid size-10 shrink-0 place-items-center rounded-xl bg-[#2b7fff]/15 text-[#3b82f6]">
-                  <Dumbbell size={18} />
-                </div>
+              <div key={ws.id} className="flex items-center gap-3 px-3.5 py-3">
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-bold text-white">{ws.name}</p>
+                  <p className="truncate text-sm font-semibold text-white">{ws.name}</p>
                   <p className="mt-0.5 text-xs text-zinc-400 tabular-nums">
                     {new Date(ws.startedAt).toLocaleDateString([], { month: 'short', day: 'numeric' })} · {formatWorkoutDuration(ws.durationSec)} · {formatVolume(ws.totalVolumeKg, unit)} · {ws.completedSets} sets
                   </p>
                 </div>
                 <button
                   type="button"
+                  aria-label={`Share ${ws.name} card`}
+                  onClick={() => {
+                    const muscles = [...new Set(ws.exercises.map((e) => {
+                      const def = findExercise(e.exerciseId, customExercises)
+                      return def ? MUSCLE_META[def.primaryMuscle].label : ''
+                    }).filter(Boolean))]
+                    void renderWorkoutShareCard(ws, unit, muscles).then(async (blob) => {
+                      if (!blob) return setToast('Could not create card')
+                      const out = await shareOrDownloadBlob(blob, workoutShareFilename(ws.name))
+                      setToast(out === 'downloaded' ? 'Workout card downloaded' : 'Workout card shared')
+                    })
+                  }}
+                  className="icon-spring grid size-8 shrink-0 place-items-center rounded-lg text-zinc-400 hover:text-accent"
+                >
+                  <Share2 size={15} />
+                </button>
+                <button
+                  type="button"
                   aria-label={`Delete ${ws.name}`}
                   onClick={() => void db.workoutSessions.delete(ws.id)}
-                  className="grid size-8 shrink-0 place-items-center rounded-lg text-zinc-500 hover:bg-zinc-800 hover:text-rose-400"
+                  className="icon-spring grid size-8 shrink-0 place-items-center rounded-lg text-zinc-500 hover:text-rose-400"
                 >
                   <Trash2 size={15} />
                 </button>
@@ -446,48 +699,60 @@ export function Workout({ profile }: { profile: Profile }) {
         )}
       </section>
 
-      {/* Explore Routines Sheet */}
+      {/* Explore Programs & Categorized Routines Hub */}
       {showExplore && (
-        <div role="dialog" aria-modal="true" aria-label="Explore routines" className="fixed inset-0 z-50 flex flex-col bg-black text-white">
-          <header className="mx-auto flex w-full max-w-md items-center justify-between border-b border-zinc-900 px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3">
-            <h2 className="text-lg font-bold">Explore Routines</h2>
-            <button type="button" onClick={() => setShowExplore(false)} aria-label="Close" className="grid size-9 place-items-center rounded-full text-zinc-300 hover:bg-zinc-900">
-              <X size={20} />
-            </button>
-          </header>
-          <div className="mx-auto min-h-0 w-full max-w-md flex-1 space-y-3 overflow-y-auto px-4 py-4 pb-20">
-            {EXPLORE_TEMPLATES.map((tpl) => (
-              <div key={tpl.id} className="space-y-3 rounded-2xl border border-zinc-800/80 bg-[#141519] p-4">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <p className="text-base font-bold text-white">{tpl.name}</p>
-                    <p className="mt-0.5 text-xs text-zinc-400">{tpl.subtitle}</p>
-                  </div>
-                  <span className="text-xs font-semibold text-[#5ea1ff]">{tpl.badge}</span>
-                </div>
-                <p className="text-xs text-zinc-500">
-                  {tpl.exercises.map((e) => findExercise(e.id)?.name ?? e.id).join(' · ')}
-                </p>
-                <button
-                  type="button"
-                  onClick={() => void addTemplate(tpl.id)}
-                  className="min-h-10 w-full rounded-xl bg-[#2b7fff] text-xs font-semibold text-white"
-                >
-                  Save to My Routines
-                </button>
-              </div>
-            ))}
-          </div>
-        </div>
+        <ExploreHub
+          customExercises={customExercises}
+          gender={gender}
+          workoutScreening={healthProfile.workout}
+          onSaveRoutine={saveCatalogRoutine}
+          onSaveProgram={saveCatalogProgram}
+          onOpenSmartCoach={() => {
+            setShowExplore(false)
+            setShowWizard(true)
+          }}
+          onOpenExerciseDetail={setDetailExercise}
+          onClose={() => setShowExplore(false)}
+        />
+      )}
+
+      {/* Advanced Analytics, Recovery Map & CSV Export */}
+      {showAnalytics && (
+        <ProAnalyticsSheet
+          sessions={sessions}
+          customExercises={customExercises}
+          unit={unit}
+          bodyWeightKg={resolvedBodyWeightKg}
+          gender={gender}
+          onChangeGender={handleChangeGender}
+          onStartSmartSession={startSmartCoachSession}
+          onClose={() => setShowAnalytics(false)}
+        />
+      )}
+
+      {/* 16-Site Body Measurements Tracker */}
+      {showMeasurements && (
+        <BodyMeasurementsSheet
+          weightUnit={unit}
+          onClose={() => setShowMeasurements(false)}
+        />
+      )}
+
+      {/* Standalone Warm-up & Plate Calculator */}
+      {showPlateCalc && (
+        <WarmupPlateCalculator
+          unit={unit}
+          onClose={() => setShowPlateCalc(false)}
+        />
       )}
 
       {/* Routine Builder / Editor */}
       {editingRoutine && (
         <div role="dialog" aria-modal="true" aria-label="Edit routine" className="fixed inset-0 z-50 flex flex-col bg-black text-white">
-          <header className="mx-auto flex w-full max-w-md items-center justify-between border-b border-zinc-900 px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3">
+          <header className="mx-auto flex w-full max-w-md items-center justify-between border-b border-line px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3">
             <button type="button" onClick={() => setEditingRoutine(null)} className="text-sm font-medium text-zinc-400">Cancel</button>
             <h2 className="text-base font-bold">Routine</h2>
-            <button type="button" onClick={() => void saveRoutine(editingRoutine)} className="text-sm font-semibold text-[#3b82f6]">Save</button>
+            <button type="button" onClick={() => void saveRoutine(editingRoutine)} className="text-sm font-semibold text-accent">Save</button>
           </header>
           <div className="mx-auto min-h-0 w-full max-w-md flex-1 space-y-4 overflow-y-auto px-4 py-4 pb-24">
             <input
@@ -505,9 +770,9 @@ export function Workout({ profile }: { profile: Profile }) {
                   const def = findExercise(we.exerciseId, customExercises)
                   if (!def) return null
                   return (
-                    <div key={we.id} className="flex items-center justify-between gap-3 rounded-2xl border border-zinc-800/80 bg-[#141519] px-4 py-3">
+                    <div key={we.id} className="flex items-center justify-between gap-3 rounded-2xl border border-line bg-card px-4 py-3">
                       <button type="button" onClick={() => setDetailExercise(def)} className="min-w-0 flex-1 text-left">
-                        <p className="truncate text-sm font-bold text-[#3b82f6]">{def.name}</p>
+                        <p className="truncate text-sm font-bold text-accent">{def.name}</p>
                         <p className="text-xs text-zinc-400 tabular-nums">{we.sets.length} sets · {MUSCLE_META[def.primaryMuscle].label}</p>
                       </button>
                       <button
@@ -526,7 +791,7 @@ export function Workout({ profile }: { profile: Profile }) {
             <button
               type="button"
               onClick={() => setShowLibraryFor('routine')}
-              className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#2b7fff] text-sm font-semibold text-white"
+              className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-accent text-sm font-semibold text-[#03150e]"
             >
               <Plus size={18} /> Add Exercise
             </button>
@@ -544,6 +809,16 @@ export function Workout({ profile }: { profile: Profile }) {
         />
       )}
 
+      {/* First-time / Edit Workout Health & Sports Screening */}
+      {showScreening && (
+        <HealthScreeningModal
+          mode="workout"
+          profile={profile}
+          onClose={() => setShowScreening(false)}
+          onSaved={(saved, rebuild) => void handleScreeningSaved(saved, rebuild)}
+        />
+      )}
+
       {/* Live Active Workout */}
       {showActive && draft && (
         <ActiveWorkout
@@ -554,6 +829,7 @@ export function Workout({ profile }: { profile: Profile }) {
           unit={unit}
           bodyWeightKg={resolvedBodyWeightKg}
           gender={gender}
+          workoutScreening={healthProfile.workout}
           onChangeUnit={changeUnit}
           onUpdateDraft={setDraft}
           onOpenLibrary={() => setShowLibraryFor('active')}
@@ -608,9 +884,9 @@ export function Workout({ profile }: { profile: Profile }) {
         <div
           role="region"
           aria-label="Workout in progress"
-          className="fixed inset-x-0 bottom-[calc(5.4rem+env(safe-area-inset-bottom))] z-30 mx-auto max-w-md px-3"
+          className="fixed inset-x-0 bottom-[calc(5.8rem+env(safe-area-inset-bottom))] z-30 mx-auto max-w-md px-3"
         >
-          <div className="flex items-center gap-2.5 rounded-2xl border border-zinc-800/90 bg-[#141519]/95 px-2.5 py-2 shadow-2xl backdrop-blur-md">
+          <div className="glass-modal toast-in flex items-center gap-2.5 rounded-2xl border border-line bg-card/92 px-2.5 py-2 shadow-2xl ">
             <button
               type="button"
               aria-label="Expand active workout"
@@ -625,7 +901,7 @@ export function Workout({ profile }: { profile: Profile }) {
               className="min-w-0 flex-1 text-center"
             >
               <p className="flex items-center justify-center gap-1.5 text-sm font-bold text-white tabular-nums">
-                <span className="inline-block size-2 animate-pulse rounded-full bg-emerald-400" />
+                <span className="inline-block size-2 rounded-full bg-accent" />
                 <span>Workout {formatClockTimer(dockElapsedSec)}</span>
               </p>
               <p className="truncate text-xs text-zinc-400">
@@ -656,7 +932,7 @@ export function Workout({ profile }: { profile: Profile }) {
           onClick={() => setPendingStart(null)}
         >
           <div
-            className="w-full max-w-xs space-y-4 rounded-2xl border border-zinc-800 bg-[#141519] p-5 text-center shadow-2xl"
+            className="w-full max-w-xs space-y-4 rounded-2xl border border-line bg-card p-5 text-center shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="space-y-1.5">
@@ -672,21 +948,21 @@ export function Workout({ profile }: { profile: Profile }) {
                   setPendingStart(null)
                   setShowActive(true)
                 }}
-                className="min-h-11 w-full rounded-xl bg-[#2b7fff] text-sm font-semibold text-white"
+                className="min-h-11 w-full rounded-xl bg-accent text-sm font-semibold text-[#03150e]"
               >
                 Resume workout in progress
               </button>
               <button
                 type="button"
                 onClick={() => executeStart(pendingStart)}
-                className="min-h-11 w-full rounded-xl bg-[#1f2027] text-sm font-semibold text-rose-400 hover:bg-zinc-800"
+                className="min-h-11 w-full rounded-xl bg-raised text-sm font-semibold text-rose-400 hover:bg-zinc-800"
               >
                 Start new workout
               </button>
               <button
                 type="button"
                 onClick={() => setPendingStart(null)}
-                className="min-h-11 w-full rounded-xl bg-[#1f2027] text-sm font-semibold text-zinc-200 hover:bg-zinc-800"
+                className="min-h-11 w-full rounded-xl bg-raised text-sm font-semibold text-zinc-200 hover:bg-zinc-800"
               >
                 Cancel
               </button>
@@ -705,7 +981,7 @@ export function Workout({ profile }: { profile: Profile }) {
           onClick={() => setConfirmDiscardDock(false)}
         >
           <div
-            className="w-full max-w-xs space-y-4 rounded-2xl border border-zinc-800 bg-[#141519] p-5 text-center shadow-2xl"
+            className="w-full max-w-xs space-y-4 rounded-2xl border border-line bg-card p-5 text-center shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <h3 className="text-base font-bold text-white">Discard workout?</h3>
@@ -714,7 +990,7 @@ export function Workout({ profile }: { profile: Profile }) {
               <button
                 type="button"
                 onClick={() => setConfirmDiscardDock(false)}
-                className="min-h-10 rounded-xl bg-[#1f2027] text-sm font-semibold text-white"
+                className="min-h-10 rounded-xl bg-raised text-sm font-semibold text-white"
               >
                 Keep
               </button>
@@ -734,8 +1010,8 @@ export function Workout({ profile }: { profile: Profile }) {
       )}
 
       {toast && (
-        <p role="status" className="fixed inset-x-0 bottom-24 z-50 mx-auto w-fit rounded-full bg-zinc-100 px-4 py-2 text-xs font-semibold text-black">
-          ✓ {toast}
+        <p role="status" className="fixed inset-x-0 bottom-24 z-50 mx-auto flex w-fit items-center gap-1.5 rounded-full bg-zinc-100 px-4 py-2 text-xs font-semibold text-black shadow-lg">
+          <Check size={14} strokeWidth={3} className="text-emerald-600" /> {toast}
         </p>
       )}
     </div>

@@ -1,17 +1,7 @@
 import Body, { type ExtendedBodyPart, type Slug } from 'react-muscle-highlighter'
-import {
-  Activity,
-  Anchor,
-  Cable,
-  CircleDot,
-  Cog,
-  Disc,
-  Dumbbell,
-  Minus,
-  MoreHorizontal,
-  User,
-} from 'lucide-react'
+import { MoreHorizontal } from 'lucide-react'
 import type { EquipmentId, FocusMuscle, MuscleId } from '../lib/workoutData.ts'
+import { EquipmentGlyph, type EquipmentGlyphId } from './EquipmentGlyph.tsx'
 
 /** All anatomical slugs present in react-muscle-highlighter's front & back vector assets. */
 const ALL_BODY_SLUGS: Slug[] = [
@@ -87,7 +77,7 @@ export const SLUG_LABEL: Partial<Record<Slug, string>> = {
 
 function scaleBlueByIntensity(intensity: number): string {
   // Smooth electric-blue ramp matching active-workout volume depth
-  if (intensity >= 0.85) return '#3b82f6'
+  if (intensity >= 0.85) return 'var(--color-accent)'
   if (intensity >= 0.55) return '#2563eb'
   if (intensity >= 0.3) return '#1d4ed8'
   return '#1e40af'
@@ -149,7 +139,7 @@ export function buildBodyData(
       (darkSurface
         ? intensity !== undefined
           ? scaleBlueByIntensity(intensity)
-          : '#3b82f6'
+          : 'var(--color-accent)'
         : '#ef4444')
     const pStroke = darkSurface ? '#60a5fa' : '#dc2626'
     for (const slug of MUSCLE_TO_SLUGS[m] ?? []) {
@@ -331,7 +321,7 @@ export function MuscleThumb({
   muscle,
   secondary = [],
   size = 44,
-  highlight = '#3b82f6',
+  highlight = 'var(--color-accent)',
   dark = false,
   gender = 'male',
 }: {
@@ -397,42 +387,29 @@ export function FocusMuscleBadge({ focus, gender = 'male' }: { focus: FocusMuscl
     shoulders: 'shoulders',
     back: 'lats',
   }
-  return <MuscleThumb muscle={map[focus]} size={44} highlight="#3b82f6" gender={gender} />
+  return <MuscleThumb muscle={map[focus]} size={44} highlight="var(--color-accent)" gender={gender} />
 }
 
-export function EquipmentIcon({ id, size = 20, className = '' }: { id: EquipmentId; size?: number; className?: string }) {
-  switch (id) {
-    case 'none':
-      return <User size={size} className={className} />
-    case 'barbell':
-      return <Minus size={size} strokeWidth={3} className={className} />
-    case 'dumbbell':
-      return <Dumbbell size={size} className={className} />
-    case 'kettlebell':
-      return <CircleDot size={size} className={className} />
-    case 'machine':
-      return <Cog size={size} className={className} />
-    case 'cable':
-      return <Cable size={size} className={className} />
-    case 'plate':
-      return <Disc size={size} className={className} />
-    case 'resistance_band':
-      return <Activity size={size} className={className} />
-    case 'suspension':
-      return <Anchor size={size} className={className} />
-    default:
-      return <MoreHorizontal size={size} className={className} />
-  }
+export function EquipmentIcon({
+  id,
+  size = 20,
+  className = '',
+}: {
+  id: EquipmentId | EquipmentGlyphId | string
+  size?: number
+  className?: string
+}) {
+  return <EquipmentGlyph id={id} size={size} className={className} />
 }
 
 export function EquipmentCircle({ id, size = 40 }: { id: EquipmentId; size?: number }) {
   return (
     <div
       style={{ width: size, height: size }}
-      className="grid shrink-0 place-items-center rounded-full border border-zinc-800 bg-zinc-900 text-zinc-200"
+      className="grid shrink-0 place-items-center rounded-full border border-line bg-raised text-zinc-200"
       aria-hidden="true"
     >
-      <EquipmentIcon id={id} size={Math.round(size * 0.48)} />
+      <EquipmentIcon id={id} size={Math.round(size * 0.54)} />
     </div>
   )
 }

@@ -52,12 +52,17 @@ export interface WorkoutExercise {
   notes?: string
   restSec: number
   sets: WorkoutSet[]
+  /** Optional shared numeric ID linking paired superset / circuit exercises. */
+  supersetGroup?: number
+  /** Target rep range guidance (e.g. "8-12 reps") used by smart progression hints. */
+  repRange?: string
 }
 
 export interface WorkoutRoutine {
   id: string
   name: string
   subtitle?: string
+  folder?: string
   exercises: WorkoutExercise[]
   source: 'user' | 'program' | 'template'
   createdAt: number

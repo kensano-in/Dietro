@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { Footprints, Pause, Play, RotateCcw, Smartphone, Square, Sun, Trash2 } from 'lucide-react'
+import { Check, Footprints, Pause, Play, RotateCcw, Smartphone, Square, Sun, Trash2 } from 'lucide-react'
 import {
   StepDetector,
   estimateStepCalories,
@@ -359,7 +359,7 @@ export function WalkTracker({
                 key={id}
                 type="button"
                 aria-pressed={sensitivity === id}
-                className={`min-h-10 rounded-xl text-xs font-semibold transition-colors ${sensitivity === id ? 'bg-accent text-black' : 'bg-raised text-zinc-300'}`}
+                className={`min-h-10 rounded-xl text-xs font-semibold transition-colors ${sensitivity === id ? 'bg-accent text-[#03150e]' : 'bg-raised text-zinc-300'}`}
                 onClick={() => setSensitivity(id)}
               >
                 {label}
@@ -371,7 +371,7 @@ export function WalkTracker({
           </p>
         </div>
 
-        {toast && <p role="status" className="text-center text-xs font-semibold text-emerald-400">✓ {toast}</p>}
+        {toast && <p role="status" className="flex items-center justify-center gap-1 text-center text-xs font-semibold text-accent"><Check size={13} strokeWidth={3} /> {toast}</p>}
       </section>
 
       <section className="card space-y-2">

@@ -55,7 +55,7 @@ export function History({ onDay, proteinGoal }: { onDay: (d: string) => void; pr
         <h2 className="font-bold">Badges</h2>
         <div className="grid grid-cols-3 gap-2 text-center text-xs">
           {badges.map(([name, have, need]) => (
-            <p key={name} className={`rounded-xl p-2 ${have >= need ? 'bg-accent text-black font-semibold' : 'bg-raised text-zinc-500'}`}>
+            <p key={name} className={`rounded-xl p-2 ${have >= need ? 'bg-accent text-[#03150e] font-semibold' : 'bg-raised text-zinc-500'}`}>
               {name}<span className="block tabular-nums">{Math.min(have, need)}/{need}</span>
             </p>
           ))}

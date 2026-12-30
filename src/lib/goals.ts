@@ -9,6 +9,7 @@ export const ACTIVITY = [
 ] as const
 
 export const ProfileSchema = z.object({
+  name: z.string().trim().max(40).optional(),
   age: z.number().int().min(18).max(100),
   dob: z.string().max(10).optional(),
   diet: z.enum(['nonveg', 'egg', 'veg', 'jain']).optional(),

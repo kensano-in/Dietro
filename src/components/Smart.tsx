@@ -2,6 +2,7 @@ import { CountUp } from './CountUp.tsx'
 import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { addEntries, db } from '../lib/db.ts'
+import { recordFoodPick } from '../lib/foodHabits.ts'
 import { addDays } from '../lib/date.ts'
 import { round, totals, type Macros, type Portion } from '../lib/nutrition.ts'
 import { mealName } from '../lib/prefs.ts'
@@ -32,13 +33,13 @@ export function Usual({ date }: { date: string }) {
   }, [date, meal])
   if (!picks?.length) return null
   return (
-    <section className="card !p-3">
-      <h2 className="mb-1 text-sm font-bold">Your usual {mealName(meal).toLowerCase()}</h2>
-      <div className="flex gap-2 overflow-x-auto">
+    <section className="space-y-1.5 px-0.5">
+      <h2 className="text-xs font-medium text-zinc-400">Your usual {mealName(meal).toLowerCase()}</h2>
+      <div className="flex gap-1.5 overflow-x-auto pb-0.5">
         {picks.map((p) => (
-          <button key={p.name} type="button" className="btn btn-ghost shrink-0 text-xs"
-            onClick={(e) => { e.currentTarget.disabled = true; navigator.vibrate?.(10); void addEntries(date, meal, [p]) }}>
-            + {p.name} · {round(totals(p).calories)}
+          <button key={p.name} type="button" className="icon-spring shrink-0 rounded-full border border-line bg-card px-3 py-1.5 text-xs font-medium text-zinc-200 hover:border-accent/45"
+            onClick={(e) => { e.currentTarget.disabled = true; navigator.vibrate?.(10); recordFoodPick(p, meal); void addEntries(date, meal, [p]) }}>
+            + {p.name} · <span className="text-zinc-400 tabular-nums">{round(totals(p).calories)}</span>
           </button>
         ))}
       </div>
@@ -51,26 +52,22 @@ export function DayScore({ total, kcalGoal, proteinGoal, water, waterGoal }: {
   total: Macros; kcalGoal: number; proteinGoal: number; water: number; waterGoal: number
 }) {
   if (!total.calories) return null
-  // Progress so far: being early in the day isn't punished, overshooting is.
   const over = total.calories > kcalGoal * 1.1
-  const parts: [string, number, number][] = [
-    ['Calories', 40, over ? Math.max(0, 1 - (total.calories / (kcalGoal || 1) - 1.1) * 3) : Math.min(1, total.calories / (kcalGoal || 1))],
-    ['Protein', 40, Math.min(1, total.proteinG / (proteinGoal || 1))],
-    ['Water', 20, Math.min(1, water / (waterGoal || 1))],
-  ]
-  const score = round(parts.reduce((s, [, max, f]) => s + max * f, 0))
+  const calPts = round(40 * (over ? Math.max(0, 1 - (total.calories / (kcalGoal || 1) - 1.1) * 3) : Math.min(1, total.calories / (kcalGoal || 1))))
+  const proPts = round(40 * Math.min(1, total.proteinG / (proteinGoal || 1)))
+  const watPts = round(20 * Math.min(1, water / (waterGoal || 1)))
+  const score = calPts + proPts + watPts
   return (
-    <section className="card !p-3">
-      <p className="text-sm font-semibold">Day score <strong className="float-right text-2xl text-accent tabular-nums"><CountUp value={score} /><span className="text-xs text-zinc-500">/100</span></strong></p>
-      <p className="text-xs text-zinc-500">{over ? 'Over your calorie target' : 'Fills up as you log today'}</p>
-      {parts.map(([name, max, f]) => (
-        <div key={name} className="mt-2 flex items-center gap-2 text-xs text-zinc-400">
-          <span className="w-16">{name}</span>
-          <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-raised"><span className="block h-full rounded-full bg-accent transition-[width] duration-500" style={{ width: `${f * 100}%` }} /></span>
-          <span className="w-12 text-right tabular-nums">{round(max * f)}/{max}</span>
-        </div>
-      ))}
-    </section>
+    <div className="flex items-center justify-between gap-3 border-t border-line pt-3 text-xs tabular-nums" aria-label="Day score">
+      <div className="flex min-w-0 items-center gap-2.5 text-zinc-400">
+        <span className="font-medium text-zinc-200">Day score</span>
+        <span className="truncate">Cal {calPts} · Pro {proPts} · Water {watPts}</span>
+      </div>
+      <p className="shrink-0 font-bold text-accent">
+        <CountUp value={score} />
+        <span className="font-normal text-zinc-500">/100</span>
+      </p>
+    </div>
   )
 }
 

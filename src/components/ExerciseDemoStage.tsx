@@ -74,7 +74,7 @@ function ExerciseRowThumbInner({
         muscle={exercise.primaryMuscle}
         secondary={exercise.secondaryMuscles}
         size={size}
-        highlight="#3b82f6"
+        highlight="var(--color-accent)"
         gender={gender}
       />
     )
@@ -243,7 +243,7 @@ function SmoothGifCanvas({
       <div className="pointer-events-none absolute right-0 bottom-0 left-0 h-[3px] bg-zinc-200/70">
         <div
           ref={barRef}
-          className="h-full origin-left bg-[#2b7fff]/80 will-change-transform"
+          className="h-full origin-left bg-accent/80 will-change-transform"
           style={{ transform: 'scaleX(0)' }}
         />
       </div>
@@ -450,8 +450,8 @@ function ExerciseDemoStageInner({
                 <div
                   className={`size-8 animate-spin rounded-full border-2 ${
                     isDarkStage
-                      ? 'border-white/15 border-t-[#3b82f6]'
-                      : 'border-zinc-300 border-t-[#2b7fff]'
+                      ? 'border-white/15 border-t-accent'
+                      : 'border-zinc-300 border-t-accent'
                   }`}
                 />
               </div>
@@ -509,7 +509,7 @@ function ExerciseDemoStageInner({
               <>
                 {!gifLoaded && !thumbLoaded && (
                   <div className="absolute inset-0 grid place-items-center bg-white pt-6">
-                    <div className="size-8 animate-spin rounded-full border-2 border-zinc-200 border-t-[#2b7fff]" />
+                    <div className="size-8 animate-spin rounded-full border-2 border-zinc-200 border-t-accent" />
                   </div>
                 )}
 
@@ -555,7 +555,7 @@ function ExerciseDemoStageInner({
           <div className="relative size-full bg-zinc-950/95">
             {!loaded0 && (
               <div className="absolute inset-0 grid place-items-center bg-white">
-                <div className="size-8 animate-spin rounded-full border-2 border-zinc-200 border-t-[#2b7fff]" />
+                <div className="size-8 animate-spin rounded-full border-2 border-zinc-200 border-t-accent" />
               </div>
             )}
             <img
@@ -579,7 +579,7 @@ function ExerciseDemoStageInner({
               }`}
             />
             {canAnimateFrames && (initialReduced || !playing) && (
-              <div className="absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-0.5 rounded-full bg-black/75 p-0.5 text-[11px] font-semibold backdrop-blur-sm">
+              <div className="absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-0.5 rounded-full bg-black/82 p-0.5 text-[11px] font-semibold">
                 <button
                   type="button"
                   onClick={() => { setPlaying(false); setFrameIdx(0) }}
@@ -658,7 +658,7 @@ function ExerciseDemoStageInner({
         aria-label="Stage view"
         className={`absolute top-3 left-3 flex items-center gap-0.5 rounded-full p-0.5 text-[11px] font-semibold transition-colors ${
           mode === 'demo' && (isDarkStage || media?.kind === 'frames')
-            ? 'bg-black/65 text-zinc-300 backdrop-blur-sm ring-1 ring-white/10'
+            ? 'bg-black/78 text-zinc-300 ring-1 ring-white/10'
             : 'bg-zinc-100/95 text-zinc-600'
         }`}
       >
@@ -703,7 +703,7 @@ function ExerciseDemoStageInner({
           onClick={() => setPlaying((p) => !p)}
           className={`absolute top-3 right-3 grid size-8 place-items-center rounded-full shadow-sm transition-transform active:scale-95 ${
             isDarkStage || media?.kind === 'frames'
-              ? 'bg-black/65 text-white ring-1 ring-white/10 backdrop-blur-sm hover:bg-black/85'
+              ? 'bg-black/78 text-white ring-1 ring-white/10 hover:bg-black/90'
               : 'bg-zinc-100/95 text-zinc-700 hover:bg-zinc-200'
           }`}
         >

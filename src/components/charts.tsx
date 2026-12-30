@@ -79,16 +79,16 @@ export function WeekBars({
           </div>
 
           {/* Plot area */}
-          <div className="relative h-32 border-b border-zinc-800">
+          <div className="relative h-32 border-b border-line">
             {target > 0 && (
               <div
-                className="pointer-events-none absolute inset-x-0 border-t border-dashed border-emerald-500/45"
+                className="pointer-events-none absolute inset-x-0 border-t border-dashed border-accent/55"
                 style={{ bottom: `${goalPct}%` }}
               />
             )}
             {midValue > 0 && (
               <div
-                className="pointer-events-none absolute inset-x-0 border-t border-zinc-800/80"
+                className="pointer-events-none absolute inset-x-0 border-t border-line/70"
                 style={{ bottom: `${midPct}%` }}
               />
             )}
@@ -108,19 +108,19 @@ export function WeekBars({
                     onPointerEnter={() => setPicked(n)}
                   >
                     {picked === n && (
-                      <span className="pointer-events-none absolute -top-7 left-1/2 z-10 -translate-x-1/2 whitespace-nowrap rounded-md border border-zinc-700 bg-zinc-900 px-1.5 py-0.5 text-[10px] font-semibold text-white shadow-lg tabular-nums">
+                      <span className="toast-in pointer-events-none absolute -top-7 left-1/2 z-10 -translate-x-1/2 whitespace-nowrap rounded-lg border border-line bg-card px-2 py-0.5 text-[10px] font-semibold text-white shadow-xl tabular-nums">
                         {formatCount(d.value)}
                       </span>
                     )}
                     <span
-                      className={`w-full max-w-6 rounded-t-md transition-opacity ${color} ${
+                      className={`bar-grow w-full max-w-6 rounded-t-md transition-opacity duration-150 ${color} ${
                         d.value > 0
                           ? isSelected
                             ? 'opacity-100'
-                            : 'opacity-60 group-hover:opacity-90'
+                            : 'opacity-55 group-hover:opacity-90'
                           : 'opacity-0'
                       }`}
-                      style={{ height: `${heightPct}%` }}
+                      style={{ height: `${heightPct}%`, animationDelay: `${Math.min(n * 28, 340)}ms` }}
                     />
                   </button>
                 )
@@ -154,7 +154,7 @@ export function WeekBars({
                   key={d.date}
                   className={`flex-1 whitespace-nowrap ${
                     isToday
-                      ? 'font-bold text-emerald-400'
+                      ? 'font-bold text-accent'
                       : n === selectedIdx
                         ? 'font-semibold text-zinc-200'
                         : 'text-zinc-500'
@@ -185,24 +185,33 @@ export function WeightTrend({ data }: { data: { date: string; kg: number }[] }) 
   const hi = Math.max(...data.map((d) => d.kg)) + 0.5
   const x = (k: string) => 8 + ((day(k) - first) / span) * 284
   const y = (kg: number) => 8 + (1 - (kg - lo) / (hi - lo)) * 104
+  const linePts = data.map((d, n) => `${x(d.date)},${y(avg[n]!)}`).join(' ')
+  const areaPts = `${x(data[0]!.date)},112 ${linePts} ${x(data.at(-1)!.date)},112`
   return (
     <figure>
       <svg viewBox="0 0 300 120" className="w-full" role="img"
         aria-label={`Weight from ${data[0]!.kg} to ${data.at(-1)!.kg} kg`}>
+        <defs>
+          <linearGradient id="weightAreaFill" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#3987e5" stopOpacity="0.32" />
+            <stop offset="100%" stopColor="#3987e5" stopOpacity="0" />
+          </linearGradient>
+        </defs>
         {[lo + 0.5, hi - 0.5].map((v, n) => (
           <g key={n}>
-            <line x1="0" x2="300" y1={y(v)} y2={y(v)} className="stroke-line" />
+            <line x1="0" x2="300" y1={y(v)} y2={y(v)} className="stroke-line" strokeDasharray="3 4" />
             <text x="0" y={y(v) - 3} className="fill-zinc-500 text-[9px]">{round(v, 1)}</text>
           </g>
         ))}
-        <polyline fill="none" strokeWidth="2" strokeLinejoin="round" className="stroke-info" points={data.map((d, n) => `${x(d.date)},${y(avg[n]!)}`).join(' ')} />
+        <polygon points={areaPts} fill="url(#weightAreaFill)" />
+        <polyline fill="none" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" className="stroke-info draw-line" points={linePts} />
         {data.map((d) => (
-          <circle key={d.date} cx={x(d.date)} cy={y(d.kg)} r="3" className="fill-zinc-300">
+          <circle key={d.date} cx={x(d.date)} cy={y(d.kg)} r="3.2" className="fill-white stroke-info" strokeWidth="1.2">
             <title>{`${fmtDay(d.date)}: ${d.kg} kg`}</title>
           </circle>
         ))}
       </svg>
-      <figcaption className="flex justify-between text-[11px] text-zinc-500">
+      <figcaption className="flex justify-between text-[11px] text-zinc-400">
         <span>{fmtDay(data[0]!.date)}</span><span>● weigh-in · <span className="text-info">━</span> 7-day avg</span><span>{fmtDay(data.at(-1)!.date)}</span>
       </figcaption>
     </figure>

@@ -20,6 +20,8 @@ import type {
   WorkoutSession,
 } from './workoutData.ts'
 
+import { PREF_KEYS } from './storageKeys.ts'
+
 export type { ExerciseDef, ExerciseNote, StepLog, StepSource, WalkSession, WorkoutRoutine, WorkoutSession }
 
 export interface Entry extends Portion { id: string; date: string; meal: Meal; createdAt: number }
@@ -31,6 +33,31 @@ export interface Weight { date: string; kg: number }
 export interface DayGoal { date: string; calories: number; proteinG: number }
 export interface AiSettings { provider: (typeof PROVIDER_IDS)[number]; textModel: string; visionModel: string; accessCode: string }
 export interface Settings { id: 'main'; profile: Profile; targets: Targets; ai: AiSettings }
+
+/** Comprehensive body measurement snapshot (stored in metric kg / cm, converted on display). */
+export interface BodyMeasurement {
+  id: string
+  /** YYYY-MM-DD */
+  date: string
+  createdAt: number
+  weightKg?: number
+  bodyFatPct?: number
+  neckCm?: number
+  shouldersCm?: number
+  chestCm?: number
+  leftBicepCm?: number
+  rightBicepCm?: number
+  leftForearmCm?: number
+  rightForearmCm?: number
+  waistCm?: number
+  abdomenCm?: number
+  hipsCm?: number
+  leftThighCm?: number
+  rightThighCm?: number
+  leftCalfCm?: number
+  rightCalfCm?: number
+  notes?: string
+}
 
 export const db = new Dexie('thali') as Dexie & {
   entries: EntityTable<Entry, 'id'>
@@ -46,6 +73,7 @@ export const db = new Dexie('thali') as Dexie & {
   workoutSessions: EntityTable<WorkoutSession, 'id'>
   customExercises: EntityTable<ExerciseDef, 'id'>
   exerciseNotes: EntityTable<ExerciseNote, 'exerciseId'>
+  bodyMeasurements: EntityTable<BodyMeasurement, 'id'>
 }
 db.version(1).stores({
   entries: 'id, date, [date+meal]',
@@ -72,6 +100,10 @@ db.version(5).stores({
   workoutSessions: 'id, startedAt, routineId',
   customExercises: 'id, name, primaryMuscle, equipment',
   exerciseNotes: 'exerciseId, updatedAt',
+})
+
+db.version(6).stores({
+  bodyMeasurements: 'id, date, createdAt',
 })
 
 export const defaultAi = (): AiSettings => ({ provider: 'gemini', textModel: '', visionModel: '', accessCode: '' })
@@ -229,13 +261,75 @@ const portion = {
   confidence: z.enum(['high', 'medium', 'estimated']),
   custom: z.boolean().optional(),
 }
-const PREF_KEYS = [
-  'cup', 'fiberGoal', 'templates', 'veg', 'coachLang', 'wUnit', 'hUnit', 'dUnit',
-  'stepGoal', 'strideCm', 'stepBurnEnabled', 'connectedApps',
-  'workoutProgram', 'workoutWeightUnit',
-  'trackers', 'habits', 'fastStart', 'fastGoal', 'coachChat', 'habitList', 'reminders', 'theme', 'accent',
-  ...MEALS.map((m) => `meal-${m}`),
-]
+
+const workoutSetSchema = z.object({
+  id: z.string(),
+  type: z.enum(['warmup', 'normal', 'drop', 'failure']),
+  weightKg: amount,
+  reps: z.number().finite().min(0).max(10_000),
+  durationSec: amount.optional(),
+  rpe: z.number().finite().min(0).max(10).optional(),
+  completed: z.boolean(),
+})
+const workoutExerciseSchema = z.object({
+  id: z.string(),
+  exerciseId: z.string(),
+  notes: z.string().max(1_000).optional(),
+  restSec: amount,
+  sets: z.array(workoutSetSchema),
+  supersetGroup: z.number().optional(),
+  repRange: z.string().max(40).optional(),
+})
+const workoutRoutineSchema = z.object({
+  id: z.string(),
+  name: z.string().min(1).max(120),
+  subtitle: z.string().max(200).optional(),
+  folder: z.string().max(80).optional(),
+  exercises: z.array(workoutExerciseSchema),
+  source: z.enum(['user', 'program', 'template']),
+  createdAt: z.number(),
+  updatedAt: z.number(),
+})
+const workoutSessionSchema = z.object({
+  id: z.string(),
+  name: z.string().min(1).max(120),
+  routineId: z.string().optional(),
+  startedAt: z.number(),
+  endedAt: z.number(),
+  durationSec: amount,
+  totalVolumeKg: z.number().finite().min(0).max(10_000_000),
+  completedSets: z.number().int().min(0).max(10_000),
+  caloriesBurned: amount,
+  exercises: z.array(workoutExerciseSchema),
+  notes: z.string().max(1_000).optional(),
+  prCount: z.number().int().min(0).max(1_000).optional(),
+})
+const muscleEnum = z.enum([
+  'abdominals', 'abductors', 'adductors', 'biceps', 'calves', 'chest', 'forearms', 'glutes',
+  'hamstrings', 'lats', 'lower_back', 'neck', 'quadriceps', 'shoulders', 'traps', 'triceps',
+  'upper_back', 'cardio', 'full_body', 'other',
+])
+const equipmentEnum = z.enum([
+  'none', 'barbell', 'dumbbell', 'kettlebell', 'machine', 'plate', 'cable', 'resistance_band', 'suspension', 'other',
+])
+const customExerciseSchema = z.object({
+  id: z.string(),
+  name: z.string().min(1).max(120),
+  primaryMuscle: muscleEnum,
+  secondaryMuscles: z.array(muscleEnum),
+  equipment: equipmentEnum,
+  popular: z.boolean().optional(),
+  cardio: z.boolean().optional(),
+  instructions: z.array(z.string().max(500)),
+  tip: z.string().max(500),
+  standards: z.tuple([z.number(), z.number(), z.number(), z.number()]).optional(),
+  custom: z.boolean().optional(),
+})
+const exerciseNoteSchema = z.object({
+  exerciseId: z.string(),
+  text: z.string().max(2_000),
+  updatedAt: z.number(),
+})
 
 export const BackupSchema = z.object({
   app: z.literal('thali'),
@@ -262,7 +356,33 @@ export const BackupSchema = z.object({
     distanceKm: amount, calories: amount, avgCadence: amount,
     source: z.enum(['walk_sensor', 'manual']),
   })).optional(),
-  prefs: z.record(z.string(), z.string().max(100_000)).optional(),
+  bodyMeasurements: z.array(z.object({
+    id: z.string(),
+    date: day,
+    createdAt: z.number(),
+    weightKg: z.number().min(20).max(400).optional(),
+    bodyFatPct: z.number().min(1).max(75).optional(),
+    neckCm: amount.optional(),
+    shouldersCm: amount.optional(),
+    chestCm: amount.optional(),
+    leftBicepCm: amount.optional(),
+    rightBicepCm: amount.optional(),
+    leftForearmCm: amount.optional(),
+    rightForearmCm: amount.optional(),
+    waistCm: amount.optional(),
+    abdomenCm: amount.optional(),
+    hipsCm: amount.optional(),
+    leftThighCm: amount.optional(),
+    rightThighCm: amount.optional(),
+    leftCalfCm: amount.optional(),
+    rightCalfCm: amount.optional(),
+    notes: z.string().max(240).optional(),
+  })).optional(),
+  workoutRoutines: z.array(workoutRoutineSchema).optional(),
+  workoutSessions: z.array(workoutSessionSchema).optional(),
+  customExercises: z.array(customExerciseSchema).optional(),
+  exerciseNotes: z.array(exerciseNoteSchema).optional(),
+  prefs: z.record(z.string(), z.string().max(200_000)).optional(),
   settings: z.object({
     profile: ProfileSchema,
     targets: TargetsSchema,
@@ -280,6 +400,11 @@ export async function exportBackup(): Promise<Backup> {
     barcodes: await db.barcodes.toArray(),
     stepLogs: await db.stepLogs.toArray(),
     walkSessions: await db.walkSessions.toArray(),
+    bodyMeasurements: await db.bodyMeasurements.toArray(),
+    workoutRoutines: await db.workoutRoutines.toArray(),
+    workoutSessions: await db.workoutSessions.toArray(),
+    customExercises: await db.customExercises.toArray(),
+    exerciseNotes: await db.exerciseNotes.toArray(),
     prefs: Object.fromEntries(PREF_KEYS.flatMap((k) => { const v = localStorage.getItem(k); return v ? [[k, v]] : [] })),
     settings: s, // the schema strips the access code
   })
@@ -298,6 +423,11 @@ export async function importBackup(backup: Backup) {
     await db.barcodes.bulkPut(backup.barcodes ?? []) // merged: packets already on this phone stay
     await db.stepLogs.bulkPut(backup.stepLogs ?? [])
     await db.walkSessions.bulkPut(backup.walkSessions ?? [])
+    await db.bodyMeasurements.bulkPut(backup.bodyMeasurements ?? [])
+    await db.workoutRoutines.bulkPut(backup.workoutRoutines ?? [])
+    await db.workoutSessions.bulkPut(backup.workoutSessions ?? [])
+    await db.customExercises.bulkPut(backup.customExercises ?? [])
+    await db.exerciseNotes.bulkPut(backup.exerciseNotes ?? [])
     await db.settings.put({ id: 'main', ...backup.settings, ai: { ...backup.settings.ai, accessCode } })
   })
   // Only after the data is safely written. Unknown keys are ignored.

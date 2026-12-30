@@ -365,7 +365,7 @@ export function ConnectedApps({ onImported }: { onImported?: () => void }) {
         </section>
       )}
 
-      {status && <p role="status" className="rounded-xl bg-emerald-500/15 px-3 py-2 text-xs font-semibold text-emerald-400">✓ {status}</p>}
+      {status && <p role="status" className="flex items-center gap-1.5 rounded-xl bg-accent/15 px-3 py-2 text-xs font-semibold text-accent"><Check size={14} strokeWidth={3} /> {status}</p>}
       {error && <p role="alert" className="rounded-xl bg-red-500/15 px-3 py-2 text-xs text-red-300">{error}</p>}
 
       <section className="space-y-2">
@@ -468,7 +468,7 @@ export function ConnectedApps({ onImported }: { onImported?: () => void }) {
                     aria-pressed={selectedApp === a.id}
                     onClick={() => setSelectedApp(a.id)}
                     className={`min-h-8 whitespace-nowrap rounded-lg px-2.5 text-[11px] font-medium transition-colors ${
-                      selectedApp === a.id ? 'bg-accent text-black' : 'bg-raised text-zinc-300'
+                      selectedApp === a.id ? 'bg-accent text-[#03150e]' : 'bg-raised text-zinc-300'
                     }`}
                   >
                     {a.name}
@@ -505,7 +505,7 @@ export function ConnectedApps({ onImported }: { onImported?: () => void }) {
           </div>
         )}
 
-        <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-zinc-900 p-1" role="group" aria-label="Shortcut source app">
+        <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-line bg-raised p-1" role="group" aria-label="Shortcut source app">
           {([
             ['health_connect', 'Health Connect'],
             ['apple_health', 'Apple Health'],
@@ -516,7 +516,7 @@ export function ConnectedApps({ onImported }: { onImported?: () => void }) {
               type="button"
               aria-pressed={shortcutSource === id}
               className={`min-h-9 whitespace-nowrap rounded-lg px-1 text-[11px] font-semibold transition-colors ${
-                shortcutSource === id ? 'bg-accent text-black' : 'text-zinc-400 hover:text-zinc-200'
+                shortcutSource === id ? 'bg-accent text-[#03150e]' : 'text-zinc-400 hover:text-zinc-200'
               }`}
               onClick={() => setShortcutSource(id)}
             >

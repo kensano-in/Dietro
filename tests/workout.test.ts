@@ -118,3 +118,93 @@ describe('personalized workout program generator', () => {
     expect(homeRoutines).toHaveLength(3)
   })
 })
+
+describe('explore catalog & zero-AI smart coach', () => {
+  it('resolves every single exercise ID in CATALOG_PROGRAMS and ROUTINE_CATEGORIES against ALL_BUILTIN_EXERCISES', async () => {
+    const { ALL_BUILTIN_EXERCISES } = await import('../src/lib/workoutData.ts')
+    const { CATALOG_PROGRAMS, ROUTINE_CATEGORIES } = await import('../src/lib/exploreCatalog.ts')
+    const ids = new Set(ALL_BUILTIN_EXERCISES.map((e) => e.id))
+    const missing: string[] = []
+    for (const p of CATALOG_PROGRAMS) {
+      for (const r of p.routines) {
+        for (const ex of r.exercises) {
+          if (!ids.has(ex.id)) missing.push(`prog:${p.id}:${ex.id}`)
+        }
+      }
+    }
+    for (const c of ROUTINE_CATEGORIES) {
+      for (const r of c.routines) {
+        for (const ex of r.exercises) {
+          if (!ids.has(ex.id)) missing.push(`cat:${c.id}:${ex.id}`)
+        }
+      }
+    }
+    expect(missing).toEqual([])
+  })
+
+  it('computes recovery, double progression, plate loading, warm-up ramps, and CSV export accurately', async () => {
+    const { findExercise } = await import('../src/lib/workoutData.ts')
+    const {
+      computeMuscleRecovery,
+      computePlateBreakdown,
+      computeWarmupSets,
+      getProgressionHint,
+      getSmartSubstitutes,
+      sessionsToCsv,
+    } = await import('../src/lib/smartCoach.ts')
+
+    const now = 1_700_000_000_000
+    const recentSession: WorkoutSession = {
+      id: 'recent_1',
+      name: 'Push Day',
+      startedAt: now - 4 * 3_600_000,
+      endedAt: now - 3 * 3_600_000,
+      durationSec: 3600,
+      totalVolumeKg: 2400,
+      completedSets: 4,
+      caloriesBurned: 300,
+      exercises: [
+        {
+          id: 'we1',
+          exerciseId: 'bench_press_barbell',
+          restSec: 120,
+          repRange: '8-10 reps',
+          sets: [
+            { id: 'a', type: 'normal', weightKg: 60, reps: 10, rpe: 8, completed: true },
+            { id: 'b', type: 'normal', weightKg: 60, reps: 10, rpe: 8, completed: true },
+            { id: 'c', type: 'normal', weightKg: 60, reps: 10, rpe: 8.5, completed: true },
+            { id: 'd', type: 'normal', weightKg: 60, reps: 10, rpe: 8.5, completed: true },
+          ],
+        },
+      ],
+    }
+
+    const recovery = computeMuscleRecovery([recentSession], [], now)
+    const chest = recovery.find((r) => r.muscle === 'chest')
+    const quads = recovery.find((r) => r.muscle === 'quadriceps')
+    expect(chest!.recoveryPct).toBeLessThan(60)
+    expect(quads!.recoveryPct).toBe(100)
+
+    const bench = findExercise('bench_press_barbell')!
+    const hint = getProgressionHint(bench, [recentSession], 'kg', '8-10 reps')
+    expect(hint?.kind).toBe('increase_weight')
+    expect(hint?.suggestedWeightKg).toBe(62.5)
+
+    const swaps = getSmartSubstitutes(bench, [], ['dumbbell', 'machine'], 4)
+    expect(swaps.length).toBe(4)
+    expect(swaps.every((s) => s.primaryMuscle === 'chest' && s.id !== bench.id)).toBe(true)
+
+    const plates = computePlateBreakdown(100, 20, 'kg')
+    expect(plates.achievedTotal).toBe(100)
+    expect(plates.platesPerSide.map((p) => `${p.count}x${p.weight}`)).toEqual(['1x25', '1x15'])
+
+    const warmups = computeWarmupSets(100, 20, 'kg')
+    expect(warmups.length).toBe(4)
+    expect(warmups[0]!.weightDisplay).toBe(20)
+
+    const csv = sessionsToCsv([recentSession], 'kg')
+    expect(csv).toContain('Bench Press (Barbell)')
+    expect(csv.split('\n').length).toBe(5)
+  })
+})
+
