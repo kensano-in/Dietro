@@ -26,10 +26,10 @@ export const MEAL_WINDOWS: Record<Meal, MealWindow> = {
   },
   snacks: {
     meal: 'snacks',
-    startMin: 12 * 60,       // 12:00
-    endMin: 17 * 60 + 59,    // 17:59
-    rangeLabel: '12:00 PM – 6:00 PM',
-    shortLabel: '12 PM – 6 PM',
+    startMin: 16 * 60,       // 16:00
+    endMin: 21 * 60 + 59,    // 21:59
+    rangeLabel: '4:00 PM – 10:00 PM',
+    shortLabel: '4 PM – 10 PM',
   },
   dinner: {
     meal: 'dinner',
@@ -37,6 +37,13 @@ export const MEAL_WINDOWS: Record<Meal, MealWindow> = {
     endMin: 23 * 60 + 59,    // 23:59
     rangeLabel: '6:00 PM – 11:59 PM',
     shortLabel: '6 PM – 11:59 PM',
+  },
+  late_night: {
+    meal: 'late_night',
+    startMin: 0,             // 00:00
+    endMin: 3 * 60 + 59,     // 03:59
+    rangeLabel: '12:00 AM – 4:00 AM',
+    shortLabel: '12 AM – 4 AM',
   },
 }
 
@@ -82,6 +89,11 @@ export function getOpenMealNow(now: Date = new Date()): Meal | null {
   return null
 }
 
+/** Late-night cravings always require a coach & big-brother check-in on today, even with lock off. */
+export function alwaysWarnMeal(meal: Meal, date: string, today: string): boolean {
+  return meal === 'late_night' && date >= today
+}
+
 export function getMealTimeStatus(
   meal: Meal,
   date: string,
@@ -92,6 +104,10 @@ export function getMealTimeStatus(
   const mins = minutesSinceMidnight(now)
   const w = MEAL_WINDOWS[meal]
 
+  if (meal === 'late_night') {
+    return mins >= w.startMin && mins <= w.endMin ? 'open' : 'early'
+  }
+
   // Late night (00:00–05:59): dinner window from the night just passed is closed; morning meals are early.
   if (mins < 6 * 60) {
     return meal === 'dinner' ? 'passed' : 'early'
@@ -99,6 +115,20 @@ export function getMealTimeStatus(
   if (mins < w.startMin) return 'early'
   if (mins > w.endMin) return 'passed'
   return 'open'
+}
+
+/** Returns true whenever logging into this meal must pause for a lock or coach warning modal. */
+export function needsMealCheckIn(
+  meal: Meal,
+  date: string,
+  today: string,
+  now: Date = new Date(),
+  lockEnabled: boolean = isMealTimeLockEnabled(),
+): boolean {
+  const status = getMealTimeStatus(meal, date, today, now)
+  if (status === 'past_day') return false
+  if (alwaysWarnMeal(meal, date, today)) return true
+  return lockEnabled && status !== 'open'
 }
 
 const MALE_TERMS = ['bruh', 'bro', 'brother'] as const
@@ -121,6 +151,10 @@ const HEALTH_TIPS: Record<Meal, { male: string; female: string }> = {
     male: 'Wrap dinner up on time, brother — eating heavy past midnight hits your recovery, sleep quality, and morning hunger.',
     female: 'Try to finish dinner a little earlier, cutie — giving your body time to digest means way better sleep and recovery.',
   },
+  late_night: {
+    male: 'Big brother advice, brother: if you truly need food after midnight, keep it light and protein-first — warm milk, curd, roasted makhana, or 1–2 boiled eggs. Skip oil, sugar, and heavy carbs so your sleep and morning recovery don’t get wrecked.',
+    female: 'Coach & big brother advice, pookie: if you’re genuinely hungry right now, keep it gentle and light — warm milk, plain curd, roasted makhana, or a boiled egg. Skip sugary or fried snacks so your sleep and recovery stay protected.',
+  },
 }
 
 export function getVibeTerm(profile: Pick<Profile, 'sex'>, seed = 0): string {
@@ -136,7 +170,7 @@ export function formatGreeting(profile: Pick<Profile, 'sex' | 'name'>, seed = 0)
 
 export interface MealTimePrompt {
   meal: Meal
-  status: Exclude<MealTimeStatus, 'open' | 'past_day'>
+  status: Exclude<MealTimeStatus, 'past_day'>
   title: string
   headline: string
   question: string
@@ -148,6 +182,8 @@ export interface MealTimePrompt {
   switchLabel: string
   /** Optional subtitle shown on the "switch" button */
   switchHint: string
+  /** True for always-warn coach/big-brother check-ins (late-night cravings). */
+  isWarning?: boolean
 }
 
 const MEAL_ORDER: Record<Meal, number> = {
@@ -155,11 +191,12 @@ const MEAL_ORDER: Record<Meal, number> = {
   lunch: 1,
   snacks: 2,
   dinner: 3,
+  late_night: 4,
 }
 
 export function buildMealTimePrompt(
   meal: Meal,
-  status: Exclude<MealTimeStatus, 'open' | 'past_day'>,
+  status: Exclude<MealTimeStatus, 'past_day'>,
   mealDisplayName: string,
   suggestedDisplayName: string | null,
   suggestedMeal: Meal | null,
@@ -176,6 +213,37 @@ export function buildMealTimePrompt(
 
   const startStr = w.rangeLabel.split('–')[0]!.trim()
   const endStr = w.rangeLabel.split('–')[1]!.trim()
+
+  if (meal === 'late_night') {
+    const insideWindow = status === 'open'
+    return {
+      meal,
+      status,
+      isWarning: true,
+      title: `${mealDisplayName} · Coach check`,
+      headline: insideWindow
+        ? `Real talk ${who} — it's ${clockLabel}. Pause for a second and hear your coach and big brother out.`
+        : `Whoa ${who} — it's ${clockLabel}, not even late night yet!`,
+      question: insideWindow
+        ? `Late-night cravings hit hardest when you’re tired, stressed, or scrolling. Eating between 12 AM and 4 AM cuts into deep sleep, slows digestion, and drags down tomorrow’s workout. Drink a tall glass of water, wait 5 minutes — are you actually hungry?`
+        : `${mealDisplayName} is only for 12:00 AM – 4:00 AM — and even then your body repairs way better asleep. If you’re eating right now, log it in your real meal window so your routine stays locked in.`,
+      healthTip: HEALTH_TIPS.late_night[male ? 'male' : 'female'],
+      clockLabel,
+      rangeLabel: w.rangeLabel,
+      suggestedMeal: insideWindow ? null : suggestedMeal,
+      yesLabel: insideWindow
+        ? 'I’m actually hungry — let me log it'
+        : `Still log under ${mealDisplayName}`,
+      switchLabel: !insideWindow && suggestedMeal && suggestedDisplayName
+        ? `Log in ${suggestedDisplayName} instead`
+        : insideWindow
+          ? 'Fair point — water & sleep instead'
+          : 'Got it — skip the craving',
+      switchHint: !insideWindow && suggestedMeal && suggestedDisplayName
+        ? `${MEAL_WINDOWS[suggestedMeal].rangeLabel} is open right now`
+        : 'Your body recovers best on a light, rested stomach',
+    }
+  }
 
   if (status === 'passed') {
     const opener = isLateNight

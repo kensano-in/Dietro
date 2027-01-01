@@ -405,7 +405,7 @@ export function computeBalanceMetrics(
     const inWeek = sessions.filter((s) => s.startedAt >= start && s.startedAt < end)
     const d = new Date(start + weekMs / 2)
     weeklyVolumeBars.push({
-      label: d.toLocaleDateString([], { month: 'short', day: 'numeric' }),
+      label: d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }),
       volumeKg: Math.round(inWeek.reduce((sum, w) => sum + w.totalVolumeKg, 0)),
       sessions: inWeek.length,
     })

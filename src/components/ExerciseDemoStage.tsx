@@ -243,7 +243,7 @@ function SmoothGifCanvas({
       <div className="pointer-events-none absolute right-0 bottom-0 left-0 h-[3px] bg-zinc-200/70">
         <div
           ref={barRef}
-          className="h-full origin-left bg-accent/80 will-change-transform"
+          className="h-full origin-left bg-zinc-900 will-change-transform"
           style={{ transform: 'scaleX(0)' }}
         />
       </div>
@@ -485,7 +485,7 @@ function ExerciseDemoStageInner({
                 href={media.attributionUrl}
                 target="_blank"
                 rel="noreferrer"
-                className={`absolute right-3 bottom-2 text-[9px] font-medium transition-colors ${
+                className={`absolute right-3 bottom-2 text-[11px] font-medium transition-colors ${
                   isDarkStage
                     ? 'text-zinc-500 hover:text-zinc-300'
                     : 'text-zinc-500 hover:text-zinc-700'
@@ -545,7 +545,7 @@ function ExerciseDemoStageInner({
               href={media.kind === 'gif' ? media.attributionUrl : 'https://gymvisual.com/'}
               target="_blank"
               rel="noreferrer"
-              className="absolute right-3 bottom-2.5 text-[9px] font-medium text-zinc-400 transition-colors hover:text-zinc-600"
+              className="absolute right-3 bottom-2.5 text-[11px] font-medium text-zinc-400 transition-colors hover:text-zinc-600"
             >
               {media.kind === 'gif' ? media.attribution : '© Gym visual'}
             </a>
@@ -629,7 +629,7 @@ function ExerciseDemoStageInner({
             <div
               role="group"
               aria-label="Anatomy model"
-              className="mt-2 flex items-center gap-0.5 rounded-full bg-zinc-100 p-0.5 text-[10px] font-semibold text-zinc-600"
+              className="mt-2 flex items-center gap-0.5 rounded-full bg-zinc-100 p-0.5 text-[11px] font-semibold text-zinc-600"
             >
               {(['male', 'female'] as const).map((g) => (
                 <button
@@ -647,7 +647,7 @@ function ExerciseDemoStageInner({
             </div>
           )}
           {tier === 'failed' && (
-            <p className="mt-0.5 text-[10px] text-zinc-400">Anatomical muscle map (offline preview)</p>
+            <p className="mt-0.5 text-[11px] text-zinc-400">Anatomical muscle map (offline preview)</p>
           )}
         </div>
       )}

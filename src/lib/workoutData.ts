@@ -41,9 +41,15 @@ export interface WorkoutSet {
   type: SetType
   weightKg: number
   reps: number
+  /** Per-side reps for unilateral / single-limb exercises (e.g. Bulgarian Split Squat, Concentration Curl). */
+  leftReps?: number
+  rightReps?: number
   durationSec?: number
   rpe?: number
   completed: boolean
+  /** True when user explicitly skips/cuts this set instead of deleting it. */
+  skipped?: boolean
+  completedAt?: number
 }
 
 export interface WorkoutExercise {
@@ -56,6 +62,8 @@ export interface WorkoutExercise {
   supersetGroup?: number
   /** Target rep range guidance (e.g. "8-12 reps") used by smart progression hints. */
   repRange?: string
+  /** Optional user override to enable/disable Left & Right side rep tracking. */
+  unilateral?: boolean
 }
 
 export interface WorkoutRoutine {
@@ -76,6 +84,12 @@ export interface WorkoutSession {
   startedAt: number
   endedAt: number
   durationSec: number
+  /** Estimated active lifting time excluding tracked rest periods. */
+  activeSec?: number
+  /** Total rest timer seconds tracked during this session. */
+  totalRestSec?: number
+  /** Number of sets intentionally skipped during this session. */
+  skippedSets?: number
   totalVolumeKg: number
   completedSets: number
   caloriesBurned: number

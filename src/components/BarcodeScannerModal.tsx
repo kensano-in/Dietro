@@ -5,7 +5,7 @@ import { compressImage } from '../lib/image.ts'
 import { lookupBarcode } from '../lib/barcode.ts'
 import { db, type BarcodeFood } from '../lib/db.ts'
 import { zeroMacros } from '../lib/nutrition.ts'
-import { NumberInput } from './ui.tsx'
+import { NumberInput, useBodyScrollLock, useEscapeKey, useFocusRestore } from './ui.tsx'
 
 type Detector = { detect: (v: HTMLVideoElement) => Promise<{ rawValue: string }[]> }
 type DetectorCtor = new (o: { formats: string[] }) => Detector
@@ -15,6 +15,9 @@ export function BarcodeScannerModal({ onFound, onClose }: { onFound: (f: Barcode
   const video = useRef<HTMLVideoElement>(null)
   const track = useRef<MediaStreamTrack | null>(null)
   const [code, setCode] = useState('')
+  useBodyScrollLock()
+  useEscapeKey(onClose)
+  useFocusRestore()
   const [missing, setMissing] = useState('')
   const [status, setStatus] = useState('Point the camera at the barcode')
   const [torch, setTorch] = useState(false)
@@ -107,7 +110,7 @@ export function BarcodeScannerModal({ onFound, onClose }: { onFound: (f: Barcode
         <p role="status" className="text-sm text-zinc-400">{status}</p>
         {!missing ? (
           <>
-            <video ref={video} muted playsInline className="aspect-[4/3] w-full rounded-2xl border-2 border-accent bg-card object-cover" />
+            <video ref={video} muted playsInline className="aspect-[4/3] w-full rounded-2xl border-2 border-[var(--color-cta-bg)] bg-card object-cover" />
             <button type="button" className="btn btn-ghost w-full" onClick={() => {
               void track.current?.applyConstraints({ advanced: [{ torch: !torch } as MediaTrackConstraintSet] }).then(() => setTorch(!torch)).catch(() => setStatus('Torch isn’t available.'))
             }}>Torch {torch ? 'off' : 'on'}</button>

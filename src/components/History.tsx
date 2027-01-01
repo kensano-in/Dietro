@@ -46,7 +46,7 @@ export function History({ onDay, proteinGoal }: { onDay: (d: string) => void; pr
         {top.map(([name, v]) => (
           <div key={name} className="text-sm">
             <p className="flex justify-between gap-2"><span className="truncate">{name}</span><span className="shrink-0 tabular-nums">{round(v)} {by === 'calories' ? 'kcal' : 'g'}</span></p>
-            <div className="h-1.5 rounded-full bg-accent" style={{ width: `${(v / (top[0]![1] || 1)) * 100}%` }} />
+            <div className="h-1.5 rounded-full bg-[var(--color-cta-bg)]" style={{ width: `${(v / (top[0]![1] || 1)) * 100}%` }} />
           </div>
         ))}
         {!top.length && <p className="text-xs text-zinc-500">Log some food to see this.</p>}
@@ -55,7 +55,7 @@ export function History({ onDay, proteinGoal }: { onDay: (d: string) => void; pr
         <h2 className="font-bold">Badges</h2>
         <div className="grid grid-cols-3 gap-2 text-center text-xs">
           {badges.map(([name, have, need]) => (
-            <p key={name} className={`rounded-xl p-2 ${have >= need ? 'bg-accent text-[#03150e] font-semibold' : 'bg-raised text-zinc-500'}`}>
+            <p key={name} className={`rounded-xl p-2 ${have >= need ? 'bg-[var(--color-cta-bg)] text-[var(--color-cta-fg)] font-semibold' : 'bg-raised text-zinc-500'}`}>
               {name}<span className="block tabular-nums">{Math.min(have, need)}/{need}</span>
             </p>
           ))}

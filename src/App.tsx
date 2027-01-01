@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { BarChart3, Check, Dumbbell, HeartPulse, House, Sparkles } from 'lucide-react'
+import { BarChart3, Check, Dumbbell, HeartPulse, House, Sparkles, WifiOff } from 'lucide-react'
 import type { Meal } from '../shared/schema.ts'
 import { db, migrateLegacyStepLogs, replaceDaySteps, saveGoals, type Entry } from './lib/db.ts'
 import { APP_NAME, formatCount } from './lib/app.ts'
@@ -13,7 +13,7 @@ import {
   buildMealTimePrompt,
   getMealTimeStatus,
   getOpenMealNow,
-  isMealTimeLockEnabled,
+  needsMealCheckIn,
   type MealTimePrompt,
 } from './lib/mealTime.ts'
 import { EditSheet } from './components/EditSheet.tsx'
@@ -52,12 +52,25 @@ export function App() {
   const [userKey, setUserKey] = useState('') // BYOK: React memory only
   const [text, setText] = useState('') // survives closing the sheet
   const [toast, setToast] = useState('')
+  const [previewIntro, setPreviewIntro] = useState(false)
   const [pendingLock, setPendingLock] = useState<{
     prompt: MealTimePrompt
     onAllow: () => void
   } | null>(null)
   const [pendingSync, setPendingSync] = useState<SyncUrlPayload | null>(() => parseSyncUrl(window.location.search))
+  const [offline, setOffline] = useState(() => (typeof navigator !== 'undefined' ? !navigator.onLine : false))
   const date = picked ?? today
+
+  useEffect(() => {
+    const goOnline = () => setOffline(false)
+    const goOffline = () => setOffline(true)
+    window.addEventListener('online', goOnline)
+    window.addEventListener('offline', goOffline)
+    return () => {
+      window.removeEventListener('online', goOnline)
+      window.removeEventListener('offline', goOffline)
+    }
+  }, [])
 
   useEffect(() => {
     void migrateLegacyStepLogs()
@@ -117,10 +130,10 @@ export function App() {
   const open = (next: NonNullable<Overlay>) => {
     if (next.type === 'log' && settings?.profile) {
       const targetDate = screen === 'today' ? date : today
-      if (isMealTimeLockEnabled()) {
-        const now = new Date()
+      const now = new Date()
+      if (needsMealCheckIn(next.meal, targetDate, today, now)) {
         const status = getMealTimeStatus(next.meal, targetDate, today, now)
-        if (status !== 'open' && status !== 'past_day') {
+        if (status !== 'past_day') {
           const suggested = getOpenMealNow(now)
           setPendingLock({
             prompt: buildMealTimePrompt(
@@ -141,13 +154,17 @@ export function App() {
     openRaw(next)
   }
   const requestMealAction = (meal: Meal, targetDate: string, action: () => void) => {
-    if (!settings?.profile || !isMealTimeLockEnabled()) {
+    if (!settings?.profile) {
       action()
       return
     }
     const now = new Date()
+    if (!needsMealCheckIn(meal, targetDate, today, now)) {
+      action()
+      return
+    }
     const status = getMealTimeStatus(meal, targetDate, today, now)
-    if (status === 'open' || status === 'past_day') {
+    if (status === 'past_day') {
       action()
       return
     }
@@ -195,29 +212,31 @@ export function App() {
     const onLog = (e: Event) => {
       setText((e as CustomEvent<string>).detail)
       const meal = mealForNow()
-      if (settings?.profile && isMealTimeLockEnabled()) {
+      if (settings?.profile) {
         const now = new Date()
-        const status = getMealTimeStatus(meal, today, today, now)
-        if (status !== 'open' && status !== 'past_day') {
-          const suggested = getOpenMealNow(now)
-          setPendingLock({
-            prompt: buildMealTimePrompt(
-              meal,
-              status,
-              mealName(meal),
-              suggested ? mealName(suggested) : null,
-              suggested,
-              settings.profile,
-              now,
-            ),
-            onAllow: () => {
-              if (!isInIframe && !history.state?.sheet) {
-                history.pushState({ ...history.state, sheet: true }, '')
-              }
-              setOverlay({ type: 'log', meal, unlocked: true })
-            },
-          })
-          return
+        if (needsMealCheckIn(meal, today, today, now)) {
+          const status = getMealTimeStatus(meal, today, today, now)
+          if (status !== 'past_day') {
+            const suggested = getOpenMealNow(now)
+            setPendingLock({
+              prompt: buildMealTimePrompt(
+                meal,
+                status,
+                mealName(meal),
+                suggested ? mealName(suggested) : null,
+                suggested,
+                settings.profile,
+                now,
+              ),
+              onAllow: () => {
+                if (!isInIframe && !history.state?.sheet) {
+                  history.pushState({ ...history.state, sheet: true }, '')
+                }
+                setOverlay({ type: 'log', meal, unlocked: true })
+              },
+            })
+            return
+          }
         }
       }
       if (!isInIframe && !history.state?.sheet) {
@@ -258,24 +277,20 @@ export function App() {
         type="button"
         aria-current={active ? 'page' : undefined}
         onClick={() => go(id)}
-        className={`icon-spring relative flex min-h-14 flex-col items-center justify-center gap-0.5 rounded-2xl text-[11px] font-semibold transition-colors ${
-          active ? 'text-accent' : 'text-zinc-400 hover:text-zinc-200'
+        className={`icon-spring relative flex min-h-14 flex-col items-center justify-center gap-0.5 rounded-2xl text-[11px] transition-colors ${
+          active ? 'text-white font-semibold' : 'text-zinc-500 font-medium hover:text-zinc-300'
         }`}
       >
         <span
           aria-hidden="true"
-          className={`absolute top-1 h-0.5 rounded-full bg-accent transition-[width,opacity] duration-200 ${
-            active ? 'w-5 opacity-100' : 'w-0 opacity-0'
+          className={`absolute top-1.5 h-[2px] rounded-full bg-[var(--color-cta-bg)] transition-[width,opacity] duration-200 ${
+            active ? 'w-4 opacity-100' : 'w-0 opacity-0'
           }`}
         />
-        <span
-          className={`grid size-8 place-items-center rounded-xl transition-transform duration-150 ${
-            active ? 'bg-accent/14 -translate-y-0.5 scale-105' : ''
-          }`}
-        >
-          <Icon size={20} strokeWidth={active ? 2.25 : 1.75} />
+        <span className="grid size-7 place-items-center">
+          <Icon size={20} strokeWidth={active ? 2.15 : 1.7} />
         </span>
-        <span className={`leading-none ${active ? 'font-semibold' : 'font-medium'}`}>{label}</span>
+        <span className="leading-none">{label}</span>
       </button>
     )
   }
@@ -290,6 +305,12 @@ export function App() {
 
       <Suspense fallback={<p className="py-10 text-center text-zinc-500">Loading…</p>}>
       <main inert={overlay !== null} className="mx-auto max-w-md px-4 pt-[max(0.6rem,env(safe-area-inset-top))] pb-[calc(8rem+env(safe-area-inset-bottom))]">
+        {offline && (
+          <div role="status" className="mb-2.5 flex items-center justify-center gap-1.5 rounded-xl border border-line bg-raised px-3 py-1.5 text-[11px] font-medium text-zinc-300">
+            <WifiOff size={12} className="shrink-0 text-zinc-400" aria-hidden="true" />
+            <span>Offline mode — food logs &amp; workouts still save on-device</span>
+          </div>
+        )}
         <div key={screen} className="screen-enter">
         {screen === 'today' && (
           <Today date={date} today={today} targets={settings.targets} profile={settings.profile}
@@ -303,21 +324,21 @@ export function App() {
         {screen === 'workout' && <Workout profile={settings.profile} />}
         {screen === 'insights' && <Insights today={today} targets={settings.targets} profile={settings.profile} onDay={(d) => { setPicked(d >= today ? null : d); go('today') }} onSettings={() => go('settings')} />}
         {screen === 'trackers' && <Trackers key={healthTab} profile={settings.profile} initialTab={healthTab} />}
-        {screen === 'settings' && <SettingsScreen settings={settings} userKey={userKey} onUserKey={setUserKey} onBack={() => go('today')} />}
+        {screen === 'settings' && <SettingsScreen settings={settings} userKey={userKey} onUserKey={setUserKey} onBack={() => go('today')} onPreviewIntro={() => setPreviewIntro(true)} />}
         </div>
       </main>
       </Suspense>
 
-      <nav aria-label="Main" hidden={screen === 'settings'} inert={overlay !== null}
-        className="fixed inset-x-4 bottom-[max(0.5rem,env(safe-area-inset-bottom))] z-40 mx-auto max-w-[calc(28rem-2rem)] rounded-[1.6rem] border border-line bg-card/90 shadow-[0_8px_26px_rgba(0,0,0,0.45)]">
+      <nav aria-label="Main" hidden={screen === 'settings'} inert={overlay !== null || previewIntro}
+        className="fixed inset-x-4 bottom-[max(0.5rem,env(safe-area-inset-bottom))] z-40 mx-auto max-w-[calc(28rem-2rem)] rounded-[1.5rem] border border-line bg-card/95 shadow-[0_8px_28px_rgba(0,0,0,0.42)]">
         <div className="grid grid-cols-5 items-center px-1.5 py-1">
           {nav('today', 'Today', House)}
           {nav('workout', 'Workout', Dumbbell)}
           <div className="flex justify-center">
             <button type="button" aria-label="Log food with AI"
-              className="fab-halo icon-spring -mt-6 grid size-13 place-items-center rounded-full bg-accent text-[#03150e] shadow-[0_8px_22px_color-mix(in_srgb,var(--color-accent)_34%,transparent)] ring-4 ring-card active:scale-90"
+              className="fab-halo icon-spring -mt-5 grid size-12 place-items-center rounded-full bg-[var(--color-cta-bg)] text-[var(--color-cta-fg)] shadow-[0_6px_18px_rgba(0,0,0,0.35)] ring-4 ring-[var(--color-canvas)] active:scale-92"
               onClick={() => open({ type: 'log', meal: mealForNow() })}>
-              <Sparkles size={21} strokeWidth={2.2} />
+              <Sparkles size={20} strokeWidth={2.1} />
             </button>
           </div>
           {nav('insights', 'Insights', BarChart3)}
@@ -326,7 +347,7 @@ export function App() {
       </nav>
 
       {pendingSync && (
-        <div role="alertdialog" aria-label="Confirm step sync" className="fixed inset-x-3 bottom-24 z-50 mx-auto max-w-md space-y-2 rounded-2xl border border-accent bg-card p-4 shadow-2xl">
+        <div role="alertdialog" aria-label="Confirm step sync" className="fixed inset-x-3 bottom-24 z-50 mx-auto max-w-md space-y-2 rounded-2xl border border-line bg-card p-4 shadow-2xl">
           <p className="text-sm font-bold">
             Sync {formatCount(pendingSync.steps)} steps?
           </p>
@@ -362,7 +383,7 @@ export function App() {
 
       {toast && (
         <p role="status" className="toast-in fixed inset-x-0 bottom-26 z-40 mx-auto flex w-fit items-center gap-1.5 rounded-full border border-line bg-zinc-100 px-4 py-2 text-sm font-semibold text-black shadow-xl">
-          <Check size={15} strokeWidth={3} className="text-emerald-600" /> {toast}
+          <Check size={15} strokeWidth={3} className="text-zinc-900" /> {toast}
         </p>
       )}
 
@@ -401,6 +422,13 @@ export function App() {
           }}
           onClose={() => setPendingLock(null)}
         />
+      )}
+      {previewIntro && (
+        <div className="fixed inset-0 z-[95] overflow-y-auto">
+          <Suspense fallback={null}>
+            <Onboarding onSave={() => setPreviewIntro(false)} onClosePreview={() => setPreviewIntro(false)} />
+          </Suspense>
+        </div>
       )}
     </>
   )

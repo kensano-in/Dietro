@@ -13,6 +13,7 @@ import {
   type StepSource,
   type WalkSession,
 } from './activity.ts'
+import type { ActivitySplit, GpsTrackPoint, SeriesSample } from './motionGps.ts'
 import type {
   ExerciseDef,
   ExerciseNote,
@@ -23,6 +24,69 @@ import type {
 import { PREF_KEYS } from './storageKeys.ts'
 
 export type { ExerciseDef, ExerciseNote, StepLog, StepSource, WalkSession, WorkoutRoutine, WorkoutSession }
+
+export type ActivitySessionSource = 'live_gps' | 'live_sensor' | 'manual' | 'workout_sync'
+
+export interface ActivitySession {
+  id: string
+  /** Activity ID from ACTIVITY_CATALOG (e.g. 'biking', 'walking', 'running', 'badminton'). */
+  type: string
+  title: string
+  /** YYYY-MM-DD */
+  date: string
+  startedAt: number
+  endedAt: number
+  durationSec: number
+  moveMinutes: number
+  heartPoints: number
+  distanceKm: number
+  /** Always 0 for non-step activities (cycling, swimming, yoga, etc.). */
+  steps: number
+  activeCalories: number
+  grossCalories: number
+  avgSpeedKmh: number
+  maxSpeedKmh?: number
+  avgCadence?: number
+  elevationGainM?: number
+  avgHr?: number
+  met: number
+  source: ActivitySessionSource
+  route?: GpsTrackPoint[]
+  speedSamples?: SeriesSample[]
+  elevationSamples?: SeriesSample[]
+  splits?: ActivitySplit[]
+  /** When multi-sensor fusion disagrees with the chosen activity type. */
+  detectedType?: string
+  detectionConfirmed?: boolean
+  notes?: string
+}
+
+export type VitalKind =
+  | 'blood_pressure'
+  | 'heart_rate'
+  | 'resting_hr'
+  | 'respiratory_rate'
+  | 'glucose'
+  | 'spo2'
+  | 'body_temp'
+  | 'sleep_hours'
+
+export interface VitalEntry {
+  id: string
+  date: string
+  createdAt: number
+  kind: VitalKind
+  /** Primary numeric value (for BP this is systolic mmHg). */
+  value: number
+  /** Diastolic mmHg for blood pressure. */
+  value2?: number
+  /** Optional pulse bpm recorded with blood pressure. */
+  pulse?: number
+  bodyPosition?: 'sitting' | 'standing' | 'lying'
+  armLocation?: 'left' | 'right'
+  unit: string
+  note?: string
+}
 
 export interface Entry extends Portion { id: string; date: string; meal: Meal; createdAt: number }
 export interface Food extends Portion { id: string; uses: number; lastUsed: number }
@@ -74,6 +138,8 @@ export const db = new Dexie('thali') as Dexie & {
   customExercises: EntityTable<ExerciseDef, 'id'>
   exerciseNotes: EntityTable<ExerciseNote, 'exerciseId'>
   bodyMeasurements: EntityTable<BodyMeasurement, 'id'>
+  activities: EntityTable<ActivitySession, 'id'>
+  vitals: EntityTable<VitalEntry, 'id'>
 }
 db.version(1).stores({
   entries: 'id, date, [date+meal]',
@@ -104,6 +170,11 @@ db.version(5).stores({
 
 db.version(6).stores({
   bodyMeasurements: 'id, date, createdAt',
+})
+
+db.version(7).stores({
+  activities: 'id, date, startedAt, type',
+  vitals: 'id, date, kind, createdAt',
 })
 
 export const defaultAi = (): AiSettings => ({ provider: 'gemini', textModel: '', visionModel: '', accessCode: '' })
@@ -194,6 +265,36 @@ export async function saveWalkSession(session: Omit<WalkSession, 'id'>) {
       })
     }
   })
+}
+
+export async function saveActivitySession(
+  session: Omit<ActivitySession, 'id'>,
+  options: { alsoAddSteps?: boolean } = {},
+): Promise<string> {
+  const id = uid()
+  await db.transaction('rw', db.activities, db.stepLogs, async () => {
+    await db.activities.add({ ...session, id })
+    if (options.alsoAddSteps && session.steps > 0) {
+      await db.stepLogs.add({
+        id: uid(),
+        date: session.date,
+        steps: Math.round(session.steps),
+        source: session.source === 'manual' ? 'manual' : 'walk_sensor',
+        createdAt: session.endedAt,
+        distanceKm: session.distanceKm,
+        activeMin: session.moveMinutes,
+        calories: session.activeCalories,
+        note: session.title,
+      })
+    }
+  })
+  return id
+}
+
+export async function saveVitalEntry(entry: Omit<VitalEntry, 'id'>): Promise<string> {
+  const id = uid()
+  await db.vitals.add({ ...entry, id })
+  return id
 }
 
 /**
@@ -382,6 +483,61 @@ export const BackupSchema = z.object({
   workoutSessions: z.array(workoutSessionSchema).optional(),
   customExercises: z.array(customExerciseSchema).optional(),
   exerciseNotes: z.array(exerciseNoteSchema).optional(),
+  activities: z.array(z.object({
+    id: z.string(),
+    type: z.string().min(1).max(60),
+    title: z.string().min(1).max(120),
+    date: day,
+    startedAt: z.number(),
+    endedAt: z.number(),
+    durationSec: amount,
+    moveMinutes: amount,
+    heartPoints: amount,
+    distanceKm: amount,
+    steps: z.number().int().min(0).max(200_000),
+    activeCalories: amount,
+    grossCalories: amount,
+    avgSpeedKmh: amount,
+    maxSpeedKmh: amount.optional(),
+    avgCadence: amount.optional(),
+    elevationGainM: amount.optional(),
+    avgHr: amount.optional(),
+    met: z.number().finite().min(0).max(30),
+    source: z.enum(['live_gps', 'live_sensor', 'manual', 'workout_sync']),
+    route: z.array(z.object({
+      lat: z.number(),
+      lng: z.number(),
+      alt: z.number().nullable().optional(),
+      ts: z.number(),
+      speedMs: z.number().nullable().optional(),
+      accuracyM: z.number().optional(),
+    })).max(500).optional(),
+    speedSamples: z.array(z.object({ sec: z.number(), value: z.number() })).max(200).optional(),
+    elevationSamples: z.array(z.object({ sec: z.number(), value: z.number() })).max(200).optional(),
+    splits: z.array(z.object({
+      distanceKm: z.number(),
+      splitSec: z.number(),
+      totalSec: z.number(),
+      speedKmh: z.number(),
+      paceMinPerKm: z.number().optional(),
+    })).max(200).optional(),
+    detectedType: z.string().max(60).optional(),
+    detectionConfirmed: z.boolean().optional(),
+    notes: z.string().max(500).optional(),
+  })).optional(),
+  vitals: z.array(z.object({
+    id: z.string(),
+    date: day,
+    createdAt: z.number(),
+    kind: z.enum(['blood_pressure', 'heart_rate', 'resting_hr', 'respiratory_rate', 'glucose', 'spo2', 'body_temp', 'sleep_hours']),
+    value: z.number().finite().min(0).max(1_000),
+    value2: z.number().finite().min(0).max(500).optional(),
+    pulse: z.number().finite().min(20).max(260).optional(),
+    bodyPosition: z.enum(['sitting', 'standing', 'lying']).optional(),
+    armLocation: z.enum(['left', 'right']).optional(),
+    unit: z.string().max(20),
+    note: z.string().max(240).optional(),
+  })).optional(),
   prefs: z.record(z.string(), z.string().max(200_000)).optional(),
   settings: z.object({
     profile: ProfileSchema,
@@ -405,6 +561,8 @@ export async function exportBackup(): Promise<Backup> {
     workoutSessions: await db.workoutSessions.toArray(),
     customExercises: await db.customExercises.toArray(),
     exerciseNotes: await db.exerciseNotes.toArray(),
+    activities: await db.activities.toArray(),
+    vitals: await db.vitals.toArray(),
     prefs: Object.fromEntries(PREF_KEYS.flatMap((k) => { const v = localStorage.getItem(k); return v ? [[k, v]] : [] })),
     settings: s, // the schema strips the access code
   })
@@ -428,6 +586,8 @@ export async function importBackup(backup: Backup) {
     await db.workoutSessions.bulkPut(backup.workoutSessions ?? [])
     await db.customExercises.bulkPut(backup.customExercises ?? [])
     await db.exerciseNotes.bulkPut(backup.exerciseNotes ?? [])
+    await db.activities.bulkPut(backup.activities ?? [])
+    await db.vitals.bulkPut(backup.vitals ?? [])
     await db.settings.put({ id: 'main', ...backup.settings, ai: { ...backup.settings.ai, accessCode } })
   })
   // Only after the data is safely written. Unknown keys are ignored.

@@ -306,9 +306,9 @@ export function ConnectedApps({ onImported }: { onImported?: () => void }) {
       </section>
 
       {preview && (
-        <section role="region" aria-label="Import preview" className="card space-y-3 border border-accent/40">
+        <section role="region" aria-label="Import preview" className="card space-y-3 border border-[var(--color-cta-bg)]/40">
           <div className="flex items-center justify-between gap-2">
-            <h3 className="font-bold text-accent">Ready to import</h3>
+            <h3 className="font-bold text-white">Ready to import</h3>
             <span className="text-xs font-medium text-zinc-400">
               {preview.result.sourceLabel}
             </span>
@@ -365,13 +365,13 @@ export function ConnectedApps({ onImported }: { onImported?: () => void }) {
         </section>
       )}
 
-      {status && <p role="status" className="flex items-center gap-1.5 rounded-xl bg-accent/15 px-3 py-2 text-xs font-semibold text-accent"><Check size={14} strokeWidth={3} /> {status}</p>}
+      {status && <p role="status" className="flex items-center gap-1.5 rounded-xl bg-raised px-3 py-2 text-xs font-semibold text-white"><Check size={14} strokeWidth={3} /> {status}</p>}
       {error && <p role="alert" className="rounded-xl bg-red-500/15 px-3 py-2 text-xs text-red-300">{error}</p>}
 
       <section className="space-y-2">
         <div className="flex items-center justify-between px-1">
           <h2 className="flex items-center gap-1.5 text-sm font-bold text-white">
-            <Watch size={16} className="text-accent" /> Import from health apps
+            <Watch size={16} className="text-zinc-200" /> Import from health apps
           </h2>
           <span className="text-[11px] text-zinc-400">100% on-device</span>
         </div>
@@ -384,7 +384,7 @@ export function ConnectedApps({ onImported }: { onImported?: () => void }) {
             return (
               <div
                 key={app.id}
-                className={`card flex h-full flex-col justify-between gap-2.5 !p-3 transition-colors ${isSelected ? 'border-accent/50' : ''}`}
+                className={`card flex h-full flex-col justify-between gap-2.5 !p-3 transition-colors ${isSelected ? 'border-[var(--color-cta-bg)]/50' : ''}`}
                 onClick={() => setSelectedApp(app.id)}
               >
                 <div className="space-y-2">
@@ -398,11 +398,11 @@ export function ConnectedApps({ onImported }: { onImported?: () => void }) {
                     </span>
                     <div className="min-w-0">
                       <p className="truncate text-sm font-bold text-white">{app.name}</p>
-                      <p className="truncate text-[10px] text-zinc-500">{app.platform}</p>
+                      <p className="truncate text-[11px] text-zinc-500">{app.platform}</p>
                     </div>
                   </div>
                   {meta?.lastSyncedAt ? (
-                    <p className="text-[11px] leading-snug text-emerald-400">
+                    <p className="text-[11px] leading-snug text-zinc-200">
                       Last imported {new Date(meta.lastSyncedAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' })}
                       {meta.importedDays ? ` · ${meta.importedDays}d` : ''}
                     </p>
@@ -449,7 +449,7 @@ export function ConnectedApps({ onImported }: { onImported?: () => void }) {
             onClick={() => setGuideOpen((v) => !v)}
           >
             <span className="flex items-center gap-2">
-              <HeartPulse size={15} className="text-accent" />
+              <HeartPulse size={15} className="text-zinc-200" />
               Export guide: {activeDef.name}
             </span>
             <ChevronDown
@@ -468,7 +468,7 @@ export function ConnectedApps({ onImported }: { onImported?: () => void }) {
                     aria-pressed={selectedApp === a.id}
                     onClick={() => setSelectedApp(a.id)}
                     className={`min-h-8 whitespace-nowrap rounded-lg px-2.5 text-[11px] font-medium transition-colors ${
-                      selectedApp === a.id ? 'bg-accent text-[#03150e]' : 'bg-raised text-zinc-300'
+                      selectedApp === a.id ? 'bg-[var(--color-cta-bg)] text-[var(--color-cta-fg)]' : 'bg-raised text-zinc-300'
                     }`}
                   >
                     {a.name}
@@ -487,7 +487,7 @@ export function ConnectedApps({ onImported }: { onImported?: () => void }) {
 
       <section className="card space-y-3">
         <div className="flex items-start gap-2">
-          <Link2 size={18} className="mt-0.5 shrink-0 text-accent" />
+          <Link2 size={18} className="mt-0.5 shrink-0 text-zinc-200" />
           <div>
             <h3 className="text-sm font-bold text-white">1-Tap automatic sync link</h3>
             <p className="text-[11px] text-zinc-400">
@@ -516,7 +516,7 @@ export function ConnectedApps({ onImported }: { onImported?: () => void }) {
               type="button"
               aria-pressed={shortcutSource === id}
               className={`min-h-9 whitespace-nowrap rounded-lg px-1 text-[11px] font-semibold transition-colors ${
-                shortcutSource === id ? 'bg-accent text-[#03150e]' : 'text-zinc-400 hover:text-zinc-200'
+                shortcutSource === id ? 'bg-[var(--color-cta-bg)] text-[var(--color-cta-fg)]' : 'text-zinc-400 hover:text-zinc-200'
               }`}
               onClick={() => setShortcutSource(id)}
             >
@@ -537,8 +537,8 @@ export function ConnectedApps({ onImported }: { onImported?: () => void }) {
           />
         </label>
 
-        <div className="space-y-2 rounded-xl border border-line bg-black/60 p-3">
-          <code className="block break-all text-[11px] leading-relaxed text-emerald-400">
+        <div className="space-y-2 rounded-xl border border-line bg-raised p-3">
+          <code className="block break-all text-[11px] leading-relaxed text-zinc-200">
             {syncTemplate}
           </code>
           <button
@@ -546,7 +546,7 @@ export function ConnectedApps({ onImported }: { onImported?: () => void }) {
             className="btn btn-ghost min-h-9 w-full text-xs"
             onClick={copyTemplate}
           >
-            {copied ? <><Check size={14} className="text-emerald-400" /> Copied link template</> : <><Copy size={14} /> Copy link template</>}
+            {copied ? <><Check size={14} className="text-white" /> Copied link template</> : <><Copy size={14} /> Copy link template</>}
           </button>
         </div>
 

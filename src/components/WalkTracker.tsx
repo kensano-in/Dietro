@@ -12,7 +12,7 @@ import {
 } from '../lib/activity.ts'
 import { formatCount } from '../lib/app.ts'
 import { fmtDay } from '../lib/date.ts'
-import { db, saveWalkSession } from '../lib/db.ts'
+import { db, saveWalkSession, type WalkSession } from '../lib/db.ts'
 import { StepRing } from './StepRing.tsx'
 import { Field } from './ui.tsx'
 
@@ -50,6 +50,7 @@ export function WalkTracker({
   const [toast, setToast] = useState('')
   const [manualSteps, setManualSteps] = useState('')
   const [manualMin, setManualMin] = useState('')
+  const [undoWalk, setUndoWalk] = useState<WalkSession | null>(null)
 
   const detectorRef = useRef(new StepDetector('normal'))
   const startedAtRef = useRef<number | null>(null)
@@ -267,16 +268,16 @@ export function WalkTracker({
       <section className="card space-y-4">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Footprints size={18} className="text-accent" />
+            <Footprints size={18} className="text-zinc-200" />
             <h2 className="font-bold text-white">Live walk tracker</h2>
           </div>
           <div className="flex items-center gap-2 text-[11px] font-medium text-zinc-400">
             {status === 'running' && wakeLockSupported && wakeLockActive && (
-              <span className="inline-flex items-center gap-1 text-emerald-400">
+              <span className="inline-flex items-center gap-1 text-zinc-200">
                 <Sun size={12} aria-hidden="true" /> Screen awake
               </span>
             )}
-            <span className={status === 'running' ? 'text-emerald-400 font-semibold' : status === 'paused' ? 'text-zinc-300' : 'text-zinc-500'}>
+            <span className={status === 'running' ? 'text-white font-semibold' : status === 'paused' ? 'text-zinc-300' : 'text-zinc-500'}>
               {status === 'running' ? (motionSeen ? 'Counting' : 'Starting…') : status === 'paused' ? 'Paused' : 'Ready'}
             </span>
           </div>
@@ -292,7 +293,7 @@ export function WalkTracker({
         >
           <p className="text-3xl font-bold text-white tabular-nums">{formatCount(steps)}</p>
           <p className="text-xs text-zinc-400">steps this walk</p>
-          <p className="mt-1 text-sm font-semibold text-emerald-400 tabular-nums">{formatDuration(elapsedSec)}</p>
+          <p className="mt-1 text-sm font-semibold text-white tabular-nums">{formatDuration(elapsedSec)}</p>
         </StepRing>
 
         <div className="grid grid-cols-3 gap-2 text-center">
@@ -359,7 +360,7 @@ export function WalkTracker({
                 key={id}
                 type="button"
                 aria-pressed={sensitivity === id}
-                className={`min-h-10 rounded-xl text-xs font-semibold transition-colors ${sensitivity === id ? 'bg-accent text-[#03150e]' : 'bg-raised text-zinc-300'}`}
+                className={`min-h-10 rounded-xl text-xs font-semibold transition-colors ${sensitivity === id ? 'bg-[var(--color-cta-bg)] text-[var(--color-cta-fg)]' : 'bg-raised text-zinc-300'}`}
                 onClick={() => setSensitivity(id)}
               >
                 {label}
@@ -371,7 +372,7 @@ export function WalkTracker({
           </p>
         </div>
 
-        {toast && <p role="status" className="flex items-center justify-center gap-1 text-center text-xs font-semibold text-accent"><Check size={13} strokeWidth={3} /> {toast}</p>}
+        {toast && <p role="status" className="flex items-center justify-center gap-1 text-center text-xs font-semibold text-white"><Check size={13} strokeWidth={3} /> {toast}</p>}
       </section>
 
       <section className="card space-y-2">
@@ -403,7 +404,7 @@ export function WalkTracker({
             <button type="submit" className="btn btn-primary" disabled={!hasPreview}>Add</button>
           </div>
           {hasPreview && (
-            <p className="text-xs font-medium text-emerald-400 tabular-nums" aria-live="polite">
+            <p className="text-xs font-medium text-zinc-200 tabular-nums" aria-live="polite">
               ≈ {formatDistance(previewKm, distUnit)} · {formatCount(previewKcal)} kcal
             </p>
           )}
@@ -430,13 +431,40 @@ export function WalkTracker({
                   type="button"
                   className="icon-btn"
                   aria-label="Delete walk session"
-                  onClick={() => void db.walkSessions.delete(s.id)}
+                  onClick={() => {
+                    setUndoWalk(s)
+                    void db.walkSessions.delete(s.id)
+                  }}
                 >
                   <Trash2 size={16} />
                 </button>
               </li>
             ))}
           </ul>
+        )}
+        {undoWalk && (
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-line bg-raised px-3.5 py-2.5 text-xs text-zinc-200">
+            <span>Removed walk ({formatCount(undoWalk.steps)} steps)</span>
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                className="font-bold text-white underline underline-offset-2"
+                onClick={() => {
+                  void db.walkSessions.put(undoWalk)
+                  setUndoWalk(null)
+                }}
+              >
+                Undo
+              </button>
+              <button
+                type="button"
+                className="text-zinc-500 hover:text-zinc-300"
+                onClick={() => setUndoWalk(null)}
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
         )}
       </section>
     </div>

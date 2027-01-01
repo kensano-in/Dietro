@@ -42,7 +42,15 @@ function originAllowed(req: Request): boolean {
   const extra = (env().ALLOWED_ORIGINS ?? '').split(',').map((s) => s.trim()).filter(Boolean)
   if (extra.includes(origin)) return true
   try {
-    return new URL(origin).host === (req.headers.get('host') ?? new URL(req.url).host)
+    const originHost = new URL(origin).host.toLowerCase()
+    const urlHost = new URL(req.url).host.toLowerCase()
+    const hostHeader = req.headers.get('host')?.split(',')[0]?.trim().toLowerCase()
+    const fwdHost = req.headers.get('x-forwarded-host')?.split(',')[0]?.trim().toLowerCase()
+    return (
+      originHost === urlHost ||
+      (Boolean(hostHeader) && originHost === hostHeader) ||
+      (Boolean(fwdHost) && originHost === fwdHost)
+    )
   } catch {
     return false
   }

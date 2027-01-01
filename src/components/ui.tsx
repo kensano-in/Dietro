@@ -5,11 +5,14 @@ import { formatTime12h } from '../lib/app.ts'
 export function Segmented<T extends string>({ label, options, value, onChange }: {
   label: string; options: readonly { id: T; label: string }[]; value: T; onChange: (v: T) => void
 }) {
+  const dense = options.length > 4
   return (
-    <div role="group" aria-label={label} className="surface flex gap-1 rounded-2xl border border-line bg-card p-1">
+    <div role="group" aria-label={label} className={`surface flex gap-1 rounded-2xl border border-line bg-card p-1 ${dense ? 'overflow-x-auto' : ''}`}>
       {options.map((o) => (
         <button key={o.id} type="button" aria-pressed={value === o.id} onClick={() => onChange(o.id)}
-          className={`icon-spring min-h-10 min-w-0 flex-1 whitespace-nowrap rounded-xl px-1.5 text-sm font-semibold transition-colors duration-150 ${
+          className={`icon-spring min-h-10 min-w-0 flex-1 whitespace-nowrap rounded-xl font-semibold transition-colors duration-150 ${
+            dense ? 'px-2 text-xs' : 'px-1.5 text-sm'
+          } ${
             value === o.id
               ? 'surface-raised bg-raised text-white shadow-[0_2px_10px_rgba(0,0,0,0.28)]'
               : 'text-zinc-400 hover:text-zinc-200'
@@ -68,14 +71,14 @@ export function ToggleSwitch({
       aria-label={label}
       disabled={disabled}
       onClick={() => onChange(!checked)}
-      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors duration-180 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-40 ${
-        checked ? 'border-accent bg-accent' : 'border-zinc-700 bg-zinc-800'
+      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors duration-180 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-cta-bg)] disabled:opacity-40 ${
+        checked ? 'border-[var(--color-cta-bg)] bg-[var(--color-cta-bg)]' : 'border-zinc-600/80 bg-zinc-800'
       }`}
     >
       <span
         aria-hidden="true"
-        className={`inline-block size-4 rounded-full bg-white shadow transition-transform duration-180 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-          checked ? 'translate-x-6' : 'translate-x-1'
+        className={`inline-block size-4 rounded-full shadow-sm transition-transform duration-180 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+          checked ? 'translate-x-6 bg-[var(--color-cta-fg)]' : 'translate-x-1 bg-zinc-200'
         }`}
       />
     </button>
@@ -93,7 +96,7 @@ export function TimePill({
   label: string
 }) {
   return (
-    <div className="relative inline-flex min-h-10 min-w-[106px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-line bg-raised px-3 text-xs font-semibold text-zinc-100 tabular-nums transition-colors focus-within:border-emerald-500 hover:bg-zinc-800">
+    <div className="relative inline-flex min-h-10 min-w-[106px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-line bg-raised px-3 text-xs font-semibold text-zinc-100 tabular-nums transition-colors focus-within:border-[var(--color-cta-bg)] hover:bg-zinc-800">
       <span className="whitespace-nowrap">{formatTime12h(value)}</span>
       <Clock size={13} className="shrink-0 text-zinc-400" aria-hidden="true" />
       <input
@@ -163,6 +166,18 @@ export function useEscapeKey(onClose: () => void) {
   }, [])
 }
 
+/** Restores keyboard focus to the trigger element when a modal/sheet unmounts. */
+export function useFocusRestore() {
+  useEffect(() => {
+    const prev = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    return () => {
+      if (prev && prev.isConnected) {
+        prev.focus({ preventScroll: true })
+      }
+    }
+  }, [])
+}
+
 /** Pointer-based vertical swipe-down gesture for bottom-sheet handles and headers. */
 export function useSheetDrag(onClose: () => void) {
   const [drag, setDrag] = useState({ y: 0, dragging: false })
@@ -220,6 +235,7 @@ export function Sheet({ title, onClose, children, footer }: {
   const id = useId()
   useBodyScrollLock()
   useEscapeKey(onClose)
+  useFocusRestore()
   const { dragY, dragging, dragHandlers } = useSheetDrag(onClose)
 
   return (

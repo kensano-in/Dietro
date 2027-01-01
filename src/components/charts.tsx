@@ -58,7 +58,7 @@ export function WeekBars({
       <div className="relative pt-2">
         <div className="grid grid-cols-[auto_1fr] gap-2">
           {/* Y-axis ticks */}
-          <div className="relative h-32 w-11 text-right text-[10px] text-zinc-500 tabular-nums" aria-hidden="true">
+          <div className="relative h-32 w-11 text-right text-[11px] text-zinc-500 tabular-nums" aria-hidden="true">
             {target > 0 && (
               <span
                 className="absolute right-0 -translate-y-1/2 leading-none text-zinc-400"
@@ -82,7 +82,7 @@ export function WeekBars({
           <div className="relative h-32 border-b border-line">
             {target > 0 && (
               <div
-                className="pointer-events-none absolute inset-x-0 border-t border-dashed border-accent/55"
+                className="pointer-events-none absolute inset-x-0 border-t border-dashed border-zinc-400/60"
                 style={{ bottom: `${goalPct}%` }}
               />
             )}
@@ -108,7 +108,7 @@ export function WeekBars({
                     onPointerEnter={() => setPicked(n)}
                   >
                     {picked === n && (
-                      <span className="toast-in pointer-events-none absolute -top-7 left-1/2 z-10 -translate-x-1/2 whitespace-nowrap rounded-lg border border-line bg-card px-2 py-0.5 text-[10px] font-semibold text-white shadow-xl tabular-nums">
+                      <span className="toast-in pointer-events-none absolute -top-7 left-1/2 z-10 -translate-x-1/2 whitespace-nowrap rounded-lg border border-line bg-card px-2 py-0.5 text-[11px] font-semibold text-white shadow-xl tabular-nums">
                         {formatCount(d.value)}
                       </span>
                     )}
@@ -154,7 +154,7 @@ export function WeekBars({
                   key={d.date}
                   className={`flex-1 whitespace-nowrap ${
                     isToday
-                      ? 'font-bold text-accent'
+                      ? 'font-bold text-white'
                       : n === selectedIdx
                         ? 'font-semibold text-zinc-200'
                         : 'text-zinc-500'
@@ -200,7 +200,7 @@ export function WeightTrend({ data }: { data: { date: string; kg: number }[] }) 
         {[lo + 0.5, hi - 0.5].map((v, n) => (
           <g key={n}>
             <line x1="0" x2="300" y1={y(v)} y2={y(v)} className="stroke-line" strokeDasharray="3 4" />
-            <text x="0" y={y(v) - 3} className="fill-zinc-500 text-[9px]">{round(v, 1)}</text>
+            <text x="0" y={y(v) - 3} className="fill-zinc-500 text-[11px]">{round(v, 1)}</text>
           </g>
         ))}
         <polygon points={areaPts} fill="url(#weightAreaFill)" />

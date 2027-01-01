@@ -23,6 +23,8 @@ export interface CoachContext {
   eatenShort: string
   recoveryNote?: string
   diet?: DietHealthScreening
+  excludeMeals?: string[]
+  variantSeed?: number
 }
 
 const CACHE_KEY = 'dietro_coach_cache'
@@ -167,8 +169,14 @@ const fmtLeft = (left: number, g: number, lang: 'English' | 'Hinglish' | 'Hindi'
 export function tryLocalCoachReply(ctx: CoachContext): CoachReply | null {
   const q = ctx.question.trim().toLowerCase()
   if (!q) return null
-  // Skip local shortcuts when user explicitly asks for an alternative swap/novel combo
-  if (q.startsWith('suggest a different option instead of:')) return null
+
+  const altMatch = ctx.question.trim().match(/^suggest a different option instead of:\s*(.+)$/i)
+  const rejectedMeal = altMatch?.[1]?.trim() ?? ''
+  const excludedSet = new Set(
+    [...(ctx.excludeMeals ?? []), ...(rejectedMeal ? [rejectedMeal] : [])]
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean),
+  )
 
   const lang = resolveLang(ctx.question, ctx.lang)
   const { kcalLeft, proteinLeft, vegOnly, recoveryNote, diet } = ctx
@@ -386,60 +394,257 @@ export function tryLocalCoachReply(ctx: CoachContext): CoachReply | null {
     return { answer, meal, source: 'smart', tokensSaved: 330 }
   }
 
-  // Meal slot intents (breakfast, lunch, dinner, snacks, high protein)
+  // Meal slot intents (breakfast, lunch, dinner, snacks, high protein, or "Try another")
   const isBreakfast = /\b(breakfast|nashta|morning)\b/.test(q) || /नाश्ता/.test(q)
   const isLunch = /\b(lunch|dopahar)\b/.test(q) || /दोपहर/.test(q)
   const isDinner = /\b(dinner|raat|night)\b/.test(q) || /रात/.test(q)
   const isSnack = /\b(snack|evening|shaam)\b/.test(q) || /शाम/.test(q)
   const isHighProtein = /\b(high protein|protein idea|protein meal|hit protein|complete protein)\b/.test(q)
 
-  if (isBreakfast || isLunch || isDinner || isSnack || isHighProtein) {
+  if (altMatch || isBreakfast || isLunch || isDinner || isSnack || isHighProtein) {
     const targetSlot = isBreakfast ? 'breakfast' : isLunch ? 'lunch' : isDinner ? 'dinner' : isSnack ? 'snacks' : (ctx.mealSlot || 'dinner')
     const wantLite = kcalLeft < 420
 
-    let meal: string
-    let lines: string[]
-    let p: number
-
-    if (targetSlot === 'breakfast') {
-      if (vegOnly || noEgg) {
-        meal = `50g rolled oats, 200ml ${safeMilk}, 1 banana`
-        lines = [`50g rolled oats`, `200ml ${safeMilk}`, isDiabetic ? '1 tbsp chia seeds (lower GI)' : '1 banana']
-        p = 16
-      } else {
-        meal = `3 boiled eggs, ${safeCarbLabel}`
-        lines = ['3 boiled eggs (19g P · 232 kcal)', safeCarbLabel]
-        p = 25
-      }
-    } else if (targetSlot === 'snacks') {
-      const snackBase = noDairy || noLactose ? '30g roasted chana' : '150g Epigamia Turbo Protein Yogurt'
-      if (vegOnly || noEgg) {
-        meal = `${snackBase}, 1 apple`
-        lines = [snackBase, '1 apple / guava']
-        p = noDairy || noLactose ? 8 : 18
-      } else {
-        meal = `2 boiled eggs, ${snackBase}`
-        lines = ['2 boiled eggs (13g P · 155 kcal)', snackBase]
-        p = noDairy || noLactose ? 19 : 31
-      }
-    } else if (wantLite) {
-      meal = `${safeProteinTop}, 1 katori dal`
-      lines = [safeProteinTop, '1 katori dal (8g P · 158 kcal)']
-      p = 33
-    } else {
-      meal = `${safeProteinTop}, 1 katori dal, ${safeCarbShort}`
-      lines = [safeProteinTop, '1 katori dal (8g P · 158 kcal)', safeCarbShort]
-      p = 42
+    interface MealOption {
+      meal: string
+      lines: string[]
+      p: number
+      ok: boolean
     }
 
+    const buildPool = (slot: string): MealOption[] => {
+      if (slot === 'breakfast') {
+        const vegPool: MealOption[] = [
+          {
+            meal: `50g rolled oats, 200ml ${safeMilk}, ${isDiabetic ? '1 tbsp chia seeds' : '1 banana'}`,
+            lines: ['50g rolled oats', `200ml ${safeMilk}`, isDiabetic ? '1 tbsp chia seeds (lower GI)' : '1 banana'],
+            p: 16,
+            ok: true,
+          },
+          {
+            meal: `2 moong dal chilla, ${noDairy ? '100g tofu bhurji' : noLactose ? '100g tofu bhurji' : '100g paneer bhurji'}`,
+            lines: ['2 moong dal chilla (12g P · 210 kcal)', noDairy || noLactose ? '100g tofu bhurji (11g P · 120 kcal)' : '100g low-fat paneer bhurji (18g P · 160 kcal)'],
+            p: noDairy || noLactose ? 23 : 30,
+            ok: !noSoy || (!noDairy && !noLactose),
+          },
+          {
+            meal: `50g Pintola High Protein Oats, 150g Epigamia Turbo Protein Yogurt`,
+            lines: ['50g Pintola HP Oats (13g P · 196 kcal)', '150g Epigamia Turbo (12g P · 65 kcal)'],
+            p: 25,
+            ok: !noDairy && !noLactose,
+          },
+          {
+            meal: `2 besan chilla, ${noDairy ? '1 katori sprout chaat' : '150g curd'}`,
+            lines: ['2 besan chilla (11g P · 220 kcal)', noDairy ? '1 katori sprout chaat (8g P · 110 kcal)' : '150g curd (5g P · 92 kcal)'],
+            p: noDairy ? 19 : 16,
+            ok: true,
+          },
+          {
+            meal: `40g roasted chana sattu, ${noGluten ? '1 banana' : '2 slice Harvest Gold 100% Atta Bread'}`,
+            lines: ['40g roasted chana sattu shake (9g P · 155 kcal)', noGluten ? '1 banana' : '2 slices 100% Atta Bread (6g P · 149 kcal)'],
+            p: 15,
+            ok: true,
+          },
+        ]
+        if (vegOnly || noEgg) return vegPool.filter((o) => o.ok)
+        return [
+          {
+            meal: `3 boiled eggs, ${safeCarbLabel}`,
+            lines: ['3 boiled eggs (19g P · 232 kcal)', safeCarbLabel],
+            p: 25,
+            ok: true,
+          },
+          {
+            meal: `2 egg omelette, 1 moong dal chilla, 1 banana`,
+            lines: ['2 egg omelette (13g P · 180 kcal)', '1 moong dal chilla (6g P · 105 kcal)', isDiabetic ? '1 guava (lower GI)' : '1 banana'],
+            p: 19,
+            ok: true,
+          },
+          {
+            meal: `2 besan chilla, 3 boiled egg whites`,
+            lines: ['2 besan chilla (11g P · 220 kcal)', '3 boiled egg whites (11g P · 51 kcal)'],
+            p: 22,
+            ok: true,
+          },
+          {
+            meal: `2 boiled eggs, 50g rolled oats, 200ml ${safeMilk}`,
+            lines: ['2 boiled eggs (13g P · 155 kcal)', '50g rolled oats', `200ml ${safeMilk}`],
+            p: 25,
+            ok: true,
+          },
+          ...vegPool.filter((o) => o.ok).slice(0, 2),
+        ]
+      }
+
+      if (slot === 'snacks') {
+        const snackBase = noDairy || noLactose ? '30g roasted chana' : '150g Epigamia Turbo Protein Yogurt'
+        const vegPool: MealOption[] = [
+          {
+            meal: `${snackBase}, 1 apple`,
+            lines: [snackBase, '1 apple / guava'],
+            p: noDairy || noLactose ? 8 : 18,
+            ok: true,
+          },
+          {
+            meal: `30g roasted chana, ${noDairy || noLactose ? '1 katori sprout chaat' : '150g Milky Mist Skyr (Plain)'}`,
+            lines: ['30g roasted chana (6g P · 110 kcal)', noDairy || noLactose ? '1 katori sprout chaat (8g P · 110 kcal)' : '150g Milky Mist Skyr (16g P · 144 kcal)'],
+            p: noDairy || noLactose ? 14 : 22,
+            ok: true,
+          },
+          {
+            meal: `${noDairy ? '1 scoop plant protein' : noLactose ? '1 scoop whey isolate' : '1 scoop whey protein'}, 1 apple`,
+            lines: [noDairy ? '1 scoop plant protein (24g P · 120 kcal)' : '1 scoop whey protein (24g P · 120 kcal)', '1 apple'],
+            p: 24,
+            ok: true,
+          },
+          {
+            meal: `30g roasted makhana, ${noDairy || noLactose ? '100g tofu cubes' : '100g Amul High Protein Paneer'}`,
+            lines: ['30g roasted makhana (3g P · 105 kcal)', noDairy || noLactose ? '100g spiced tofu (10g P · 110 kcal)' : '100g high-protein paneer (25g P · 179 kcal)'],
+            p: noDairy || noLactose ? 13 : 28,
+            ok: !noSoy || (!noDairy && !noLactose),
+          },
+          {
+            meal: `40g roasted chana sattu, 1 guava`,
+            lines: ['40g roasted chana sattu drink (9g P · 155 kcal)', '1 guava (fiber-rich)'],
+            p: 9,
+            ok: true,
+          },
+          {
+            meal: `200ml ${safeMilk}, ${noNut ? '1 tbsp chia seeds' : '15g roasted almonds'}`,
+            lines: [`200ml ${safeMilk}`, noNut ? '1 tbsp chia seeds' : '15g roasted almonds (3g P · 87 kcal)'],
+            p: 10,
+            ok: true,
+          },
+        ]
+        if (vegOnly || noEgg) return vegPool.filter((o) => o.ok)
+        return [
+          {
+            meal: `2 boiled eggs, ${snackBase}`,
+            lines: ['2 boiled eggs (13g P · 155 kcal)', snackBase],
+            p: noDairy || noLactose ? 19 : 31,
+            ok: true,
+          },
+          {
+            meal: `100g grilled chicken tikka, 1 katori cucumber salad`,
+            lines: ['100g chicken tikka (24g P · 150 kcal)', '1 katori cucumber salad'],
+            p: 24,
+            ok: true,
+          },
+          {
+            meal: `3 boiled egg whites, 1 katori sprout chaat`,
+            lines: ['3 boiled egg whites (11g P · 51 kcal)', '1 katori sprout chaat (8g P · 110 kcal)'],
+            p: 19,
+            ok: true,
+          },
+          ...vegPool.filter((o) => o.ok).slice(0, 3),
+        ]
+      }
+
+      // Lunch / Dinner
+      const mainVegPool: MealOption[] = [
+        {
+          meal: wantLite ? `${safeProteinTop}, 1 katori dal` : `${safeProteinTop}, 1 katori dal, ${safeCarbShort}`,
+          lines: wantLite
+            ? [safeProteinTop, '1 katori dal (8g P · 158 kcal)']
+            : [safeProteinTop, '1 katori dal (8g P · 158 kcal)', safeCarbShort],
+          p: wantLite ? 33 : 42,
+          ok: true,
+        },
+        {
+          meal: `50g Nutrela Soya Chunks, 1 katori rice${noDairy || noLactose ? '' : ', 150g curd'}`,
+          lines: ['50g Nutrela Soya Chunks (26g P · 173 kcal)', '1 katori cooked rice (160 kcal)', ...(noDairy || noLactose ? [] : ['150g curd (5g P · 92 kcal)'])],
+          p: noDairy || noLactose ? 29 : 34,
+          ok: !noSoy,
+        },
+        {
+          meal: `1 katori rajma, ${noDairy || noLactose ? '150g tofu bhurji' : '100g low-fat paneer bhurji'}, 1 katori salad`,
+          lines: ['1 katori rajma (9g P · 190 kcal)', noDairy || noLactose ? '150g tofu bhurji (16g P · 160 kcal)' : '100g low-fat paneer bhurji (18g P · 160 kcal)', '1 katori salad'],
+          p: noDairy || noLactose ? 25 : 27,
+          ok: !noSoy || (!noDairy && !noLactose),
+        },
+        {
+          meal: `2 moong dal chilla, ${noDairy || noLactose ? '1 katori chole' : '150g Epigamia Turbo Protein Yogurt'}`,
+          lines: ['2 moong dal chilla (12g P · 210 kcal)', noDairy || noLactose ? '1 katori chole (9g P · 180 kcal)' : '150g Epigamia Turbo (12g P · 65 kcal)'],
+          p: noDairy || noLactose ? 21 : 24,
+          ok: true,
+        },
+        {
+          meal: `1 katori chole, 150g tofu stir-fry, 1 katori rice`,
+          lines: ['1 katori chole (9g P · 180 kcal)', '150g tofu stir-fry (16g P · 170 kcal)', '1 katori rice (160 kcal)'],
+          p: 25,
+          ok: !noSoy,
+        },
+        {
+          meal: `${noGluten ? '1 katori rice' : '2 roti'}, 1 katori dal tadka, 100g roasted chana chaat`,
+          lines: [noGluten ? '1 katori rice' : '2 roti (6g P · 200 kcal)', '1 katori dal tadka (8g P · 160 kcal)', '50g roasted chana chaat (10g P · 180 kcal)'],
+          p: 24,
+          ok: true,
+        },
+      ]
+
+      if (vegOnly) return mainVegPool.filter((o) => o.ok)
+      return [
+        {
+          meal: wantLite ? `${safeProteinTop}, 1 katori dal` : `${safeProteinTop}, 1 katori dal, ${safeCarbShort}`,
+          lines: wantLite
+            ? [safeProteinTop, '1 katori dal (8g P · 158 kcal)']
+            : [safeProteinTop, '1 katori dal (8g P · 158 kcal)', safeCarbShort],
+          p: wantLite ? 33 : 42,
+          ok: true,
+        },
+        {
+          meal: `150g grilled fish tikka, ${noDairy || noLactose ? '1 katori salad' : '150g curd'}, ${noGluten ? '1 katori rice' : '2 roti'}`,
+          lines: ['150g grilled fish tikka (32g P · 195 kcal)', noDairy || noLactose ? '1 katori fresh salad' : '150g curd (5g P · 92 kcal)', noGluten ? '1 katori rice' : '2 roti'],
+          p: noDairy || noLactose ? 32 : 37,
+          ok: true,
+        },
+        {
+          meal: `1 katori rajma, ${noEgg ? '120g chicken tikka' : '3 boiled eggs, 2 egg whites'}, 1 katori rice`,
+          lines: ['1 katori rajma (9g P · 190 kcal)', noEgg ? '120g chicken tikka (28g P · 180 kcal)' : '3 boiled eggs + 2 egg whites (26g P · 266 kcal)', '1 katori cooked rice'],
+          p: noEgg ? 37 : 35,
+          ok: true,
+        },
+        {
+          meal: `120g chicken tikka, 1 katori chole, 1 katori salad`,
+          lines: ['120g chicken tikka (28g P · 180 kcal)', '1 katori chole (9g P · 180 kcal)', '1 katori cucumber-tomato salad'],
+          p: 37,
+          ok: true,
+        },
+        {
+          meal: `40g Nutrela Soya Chunks, ${noEgg ? '100g chicken breast' : '2 boiled eggs'}, 1 katori rice`,
+          lines: ['40g Nutrela Soya Chunks (21g P · 138 kcal)', noEgg ? '100g chicken breast (25g P · 155 kcal)' : '2 boiled eggs (13g P · 155 kcal)', '1 katori rice'],
+          p: noEgg ? 46 : 34,
+          ok: !noSoy,
+        },
+        {
+          meal: `120g chicken bhurji, ${noGluten ? '2 moong dal chilla' : '2 slice Harvest Gold 100% Atta Bread'}${noDairy || noLactose ? '' : ', 150g curd'}`,
+          lines: ['120g chicken bhurji (29g P · 205 kcal)', noGluten ? '2 moong dal chilla' : '2 slices 100% Atta Bread (6g P · 149 kcal)', ...(noDairy || noLactose ? [] : ['150g curd (5g P · 92 kcal)'])],
+          p: noDairy || noLactose ? 35 : 40,
+          ok: true,
+        },
+      ]
+    }
+
+    const pool = buildPool(targetSlot)
+    const fresh = pool.filter((o) => !excludedSet.has(o.meal.trim().toLowerCase()))
+    const candidates = fresh.length > 0 ? fresh : pool
+    const idx = Math.abs(ctx.variantSeed ?? 0) % candidates.length
+    const pick = candidates[idx]!
+
     const slotLabel = targetSlot[0]!.toUpperCase() + targetSlot.slice(1)
-    const intro = lang === 'Hindi'
-      ? `${slotLabel} के लिए स्मार्ट ऑप्शन:`
-      : lang === 'Hinglish'
-        ? `${slotLabel} ke liye best high-protein option:`
-        : `High-protein ${targetSlot} pick:`
-    const answer = `${intro}\n• ${lines.join('\n• ')}\n${fmtLeft(proteinLeft, p, lang)}${condSuffix}${recSuffix}`
-    return { answer, meal, source: 'smart', tokensSaved: 340 }
+    const intro = altMatch
+      ? lang === 'Hindi'
+        ? `${slotLabel} के लिए एक अलग ऑप्शन:`
+        : lang === 'Hinglish'
+          ? `Ye try karo — ${slotLabel} ke liye fresh option:`
+          : `Fresh ${targetSlot} swap:`
+      : lang === 'Hindi'
+        ? `${slotLabel} के लिए स्मार्ट ऑप्शन:`
+        : lang === 'Hinglish'
+          ? `${slotLabel} ke liye best high-protein option:`
+          : `High-protein ${targetSlot} pick:`
+    const answer = `${intro}\n• ${pick.lines.join('\n• ')}\n${fmtLeft(proteinLeft, pick.p, lang)}${condSuffix}${recSuffix}`
+    return { answer, meal: pick.meal, source: 'smart', tokensSaved: 340 }
   }
 
   return null

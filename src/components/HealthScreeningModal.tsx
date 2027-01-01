@@ -1,13 +1,12 @@
 import { useMemo, useState } from 'react'
+import { createPortal } from 'react-dom'
 import {
   AlertTriangle,
   ArrowLeft,
+  ArrowRight,
   Check,
-  HeartPulse,
   Minus,
   Plus,
-  ShieldCheck,
-  UtensilsCrossed,
   X,
 } from 'lucide-react'
 import type { Profile, Targets } from '../lib/goals.ts'
@@ -28,9 +27,111 @@ import {
   type InjuryId,
   type IntoleranceId,
 } from '../lib/healthProfile.ts'
+import { useBodyScrollLock, useEscapeKey } from './ui.tsx'
 
 function toggleItem<T extends string>(list: T[], id: T): T[] {
   return list.includes(id) ? list.filter((x) => x !== id) : [...list, id]
+}
+
+function CheckIndicator({ checked, tone = 'mono' }: { checked: boolean; tone?: 'mono' | 'caution' }) {
+  const activeStyle =
+    tone === 'caution'
+      ? 'border-amber-400 bg-amber-400 text-[#09090b]'
+      : 'border-[var(--color-cta-bg)] bg-[var(--color-cta-bg)] text-[var(--color-cta-fg)]'
+  return (
+    <span
+      aria-hidden="true"
+      className={`grid size-5 shrink-0 place-items-center rounded-full border transition-colors ${
+        checked ? activeStyle : 'border-zinc-600/80 bg-transparent'
+      }`}
+    >
+      {checked && <Check size={12} strokeWidth={3} />}
+    </span>
+  )
+}
+
+function SelectRow({
+  label,
+  hint,
+  checked,
+  badge,
+  tone = 'mono',
+  onToggle,
+}: {
+  label: string
+  hint: string
+  checked: boolean
+  badge?: string
+  tone?: 'mono' | 'caution'
+  onToggle: () => void
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={checked}
+      onClick={onToggle}
+      className={`flex min-h-[3.75rem] w-full items-center gap-3.5 px-4 py-3 text-left transition-colors ${
+        checked ? 'bg-raised/70' : 'hover:bg-raised/40'
+      }`}
+    >
+      <span className="min-w-0 flex-1">
+        <span className="flex flex-wrap items-center gap-2">
+          <span className={`text-[14.5px] font-medium ${checked ? 'text-white' : 'text-zinc-100'}`}>
+            {label}
+          </span>
+          {badge && (
+            <span className="text-[11px] font-medium text-amber-400/90">
+              {badge}
+            </span>
+          )}
+        </span>
+        <span className="mt-0.5 block text-[12.5px] leading-snug text-zinc-400">{hint}</span>
+      </span>
+      <CheckIndicator checked={checked} tone={tone} />
+    </button>
+  )
+}
+
+function BinaryChoice({
+  value,
+  noHint,
+  yesHint,
+  onChange,
+}: {
+  value: boolean
+  noHint: string
+  yesHint: string
+  onChange: (next: boolean) => void
+}) {
+  const options = [
+    { val: false, title: 'No', hint: noHint },
+    { val: true, title: 'Yes', hint: yesHint },
+  ] as const
+
+  return (
+    <div className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-card">
+      {options.map((opt) => {
+        const active = value === opt.val
+        return (
+          <button
+            key={String(opt.val)}
+            type="button"
+            aria-pressed={active}
+            onClick={() => onChange(opt.val)}
+            className={`flex min-h-[4.25rem] w-full items-center gap-4 px-4 py-3.5 text-left transition-colors ${
+              active ? 'bg-raised/70' : 'hover:bg-raised/40'
+            }`}
+          >
+            <span className="min-w-0 flex-1">
+              <span className="block text-[15px] font-semibold text-white">{opt.title}</span>
+              <span className="mt-0.5 block text-[13px] text-zinc-400">{opt.hint}</span>
+            </span>
+            <CheckIndicator checked={active} />
+          </button>
+        )
+      })}
+    </div>
+  )
 }
 
 export function HealthScreeningModal({
@@ -48,6 +149,8 @@ export function HealthScreeningModal({
   onSaved: (saved: HealthProfile, rebuildRoutines?: boolean) => void
   onApplyTargets?: (nextTargets: Targets, fiberGoalG: number) => void
 }) {
+  useBodyScrollLock()
+
   const [hp, setHp] = useState<HealthProfile>(() => loadHealthProfile())
   const [step, setStep] = useState(0)
   const [rebuild, setRebuild] = useState(true)
@@ -100,59 +203,98 @@ export function HealthScreeningModal({
     onClose()
   }
 
+  useEscapeKey(skipForNow)
+
   const updateW = (patch: Partial<HealthProfile['workout']>) =>
     setHp((prev) => ({ ...prev, workout: { ...prev.workout, ...patch } }))
   const updateD = (patch: Partial<HealthProfile['diet']>) =>
     setHp((prev) => ({ ...prev, diet: { ...prev.diet, ...patch } }))
 
-  const titles = mode === 'workout'
+  const meta = mode === 'workout'
     ? [
-        'Any physical disability?',
-        'Any injuries or health issues?',
-        'Other sports & activities',
-        'Your safe workout plan',
+        {
+          kicker: 'Mobility',
+          title: 'Physical disability or limitation',
+          subtitle: 'Used to filter out inaccessible movements and select stable alternatives automatically.',
+        },
+        {
+          kicker: 'Medical & joints',
+          title: 'Injuries or health conditions',
+          subtitle: 'Covers joints, spine, heart, and blood pressure so loading and intensity stay within safe ranges.',
+        },
+        {
+          kicker: 'Concurrent load',
+          title: 'Sports & outside training',
+          subtitle: 'We trim overlapping leg and recovery volume so lifting supports your sport rather than competing with it.',
+        },
+        {
+          kicker: 'Review',
+          title: 'Your workout safety plan',
+          subtitle: 'Private to this device — update anytime inside Settings.',
+        },
       ]
     : [
-        'Food intolerances & allergies',
-        'Health & clinical needs',
-        'Your safe nutrition plan',
+        {
+          kicker: 'Allergies',
+          title: 'Food intolerances & allergies',
+          subtitle: 'Smart Coach substitutes automatically and food search warns before you log a flagged item.',
+        },
+        {
+          kicker: 'Clinical factors',
+          title: 'Health & metabolic needs',
+          subtitle: 'Shapes fiber targets, sodium reminders, and smarter meal recommendations around your needs.',
+        },
+        {
+          kicker: 'Review',
+          title: 'Your nutrition safety plan',
+          subtitle: 'Private to this device — update anytime inside Settings.',
+        },
       ]
 
-  const Icon = mode === 'workout' ? HeartPulse : UtensilsCrossed
+  const current = meta[step]!
 
-  return (
+  const modal = (
     <div
       role="dialog"
       aria-modal="true"
       aria-label={mode === 'workout' ? 'Workout health screening' : 'Diet health screening'}
-      className="fixed inset-0 z-50 flex flex-col bg-black/95 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+      className="opaque-screen fade-in fixed inset-0 z-[90] flex flex-col pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))]"
     >
-      <div className="mx-auto flex h-full w-full max-w-md flex-col px-4">
-        {/* Top bar */}
-        <header className="flex items-center gap-2 pb-3">
+      <div className="mx-auto flex h-full w-full max-w-md flex-col px-5">
+        {/* Minimal editorial top bar */}
+        <header className="flex shrink-0 items-center gap-3 pb-3">
           {step > 0 ? (
             <button
               type="button"
-              className="icon-btn"
+              className="icon-btn -ml-2 !size-10"
               aria-label="Back"
               onClick={() => setStep((s) => s - 1)}
             >
               <ArrowLeft size={20} />
             </button>
           ) : (
-            <span className="grid size-11 shrink-0 place-items-center rounded-2xl bg-accent/14 text-accent">
-              <Icon size={20} />
-            </span>
+            <span className="w-8 shrink-0" aria-hidden="true" />
           )}
-          <div className="min-w-0 flex-1">
-            <p className="text-xs font-medium text-zinc-400">
-              {mode === 'workout' ? 'Workout safety check' : 'Diet & allergy check'} · {step + 1}/{totalSteps}
-            </p>
-            <h2 className="truncate text-lg font-bold text-white">{titles[step]}</h2>
+
+          <div className="flex flex-1 flex-col items-center gap-1.5">
+            <span className="text-[11px] font-medium tracking-wide text-zinc-400 uppercase tabular-nums">
+              {mode === 'workout' ? 'Workout safety' : 'Nutrition safety'} · {step + 1} of {totalSteps}
+            </span>
+            <div className="flex w-36 gap-1" aria-hidden="true">
+              {Array.from({ length: totalSteps }).map((_, i) => (
+                <span
+                  key={i}
+                  className={`h-[3px] flex-1 rounded-full transition-colors duration-200 ${
+                    i <= step ? 'bg-[var(--color-cta-bg)]' : 'bg-line'
+                  }`}
+                />
+              ))}
+            </div>
           </div>
+
           <button
             type="button"
-            className="icon-btn"
+            className="icon-btn -mr-2 !size-10"
             aria-label="Close"
             onClick={skipForNow}
           >
@@ -160,155 +302,95 @@ export function HealthScreeningModal({
           </button>
         </header>
 
-        {/* Progress line */}
-        <div className="mb-4 flex gap-1.5" aria-hidden="true">
-          {Array.from({ length: totalSteps }).map((_, i) => (
-            <span
-              key={i}
-              className={`h-1 flex-1 rounded-full transition-colors ${i <= step ? 'bg-accent' : 'bg-raised'}`}
-            />
-          ))}
-        </div>
-
         {/* Scrollable body */}
-        <div className="flex-1 space-y-4 overflow-y-auto pb-6">
+        <div key={`${mode}-${step}`} className="step-in flex-1 touch-pan-y space-y-6 overflow-y-auto overscroll-contain pt-3 pb-8">
+          <div className="space-y-1.5">
+            <p className="text-[11px] font-semibold tracking-[0.06em] text-zinc-500 uppercase">
+              {current.kicker}
+            </p>
+            <h2 className="text-[1.6rem] leading-[1.15] font-semibold tracking-[-0.03em] text-white">
+              {current.title}
+            </h2>
+            <p className="text-[13.5px] leading-relaxed text-zinc-400">
+              {current.subtitle}
+            </p>
+          </div>
+
           {/* ── WORKOUT STEP 0: Physical Disability ── */}
           {mode === 'workout' && step === 0 && (
-            <>
-              <p className="text-sm leading-relaxed text-zinc-400">
-                Do you have any physical disability or mobility limitation? This helps us pick safe, accessible exercises automatically.
-              </p>
-              <div className="grid grid-cols-2 gap-2.5">
-                {([
-                  { val: false, label: 'No', hint: 'Standard full-range exercises' },
-                  { val: true, label: 'Yes', hint: 'Show mobility options' },
-                ] as const).map((opt) => {
-                  const active = w.hasDisability === opt.val
-                  return (
-                    <button
-                      key={String(opt.val)}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => updateW({ hasDisability: opt.val })}
-                      className={`card flex min-h-20 flex-col items-start justify-center gap-0.5 text-left !p-3.5 ${
-                        active ? '!border-accent bg-accent/10' : ''
-                      }`}
-                    >
-                      <span className="flex w-full items-center justify-between text-base font-bold text-white">
-                        {opt.label}
-                        {active && <Check size={16} strokeWidth={3} className="text-accent" />}
-                      </span>
-                      <span className="text-xs text-zinc-400">{opt.hint}</span>
-                    </button>
-                  )
-                })}
-              </div>
+            <div className="space-y-6">
+              <BinaryChoice
+                value={w.hasDisability}
+                noHint="Standard full-range exercises"
+                yesHint="Select mobility or accessibility options"
+                onChange={(val) => updateW({ hasDisability: val })}
+              />
 
               {w.hasDisability && (
-                <div className="space-y-2 pt-1">
-                  <p className="text-xs font-medium text-zinc-400">Select all that apply</p>
-                  {DISABILITY_OPTIONS.map((item) => {
-                    const checked = w.disabilities.includes(item.id)
-                    return (
-                      <button
+                <section className="space-y-2.5" aria-label="Mobility options">
+                  <div className="flex items-center justify-between px-0.5">
+                    <h3 className="text-[11px] font-semibold tracking-[0.06em] text-zinc-500 uppercase">
+                      Select all that apply
+                    </h3>
+                    <span className="text-xs text-zinc-400 tabular-nums">
+                      {w.disabilities.length} selected
+                    </span>
+                  </div>
+                  <div className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-card">
+                    {DISABILITY_OPTIONS.map((item) => (
+                      <SelectRow
                         key={item.id}
-                        type="button"
-                        aria-pressed={checked}
-                        onClick={() => updateW({ disabilities: toggleItem<DisabilityId>(w.disabilities, item.id) })}
-                        className={`flex min-h-14 w-full items-center gap-3 rounded-2xl border px-3.5 py-2.5 text-left transition-colors ${
-                          checked ? 'border-accent bg-accent/10' : 'border-line bg-card'
-                        }`}
-                      >
-                        <span className="min-w-0 flex-1">
-                          <span className="block text-sm font-semibold text-white">{item.label}</span>
-                          <span className="block text-xs text-zinc-400">{item.hint}</span>
-                        </span>
-                        <span className={`grid size-6 shrink-0 place-items-center rounded-full border ${checked ? 'border-accent bg-accent text-[#03150e]' : 'border-zinc-600'}`}>
-                          {checked && <Check size={13} strokeWidth={3} />}
-                        </span>
-                      </button>
-                    )
-                  })}
-                </div>
+                        label={item.label}
+                        hint={item.hint}
+                        checked={w.disabilities.includes(item.id)}
+                        onToggle={() => updateW({ disabilities: toggleItem<DisabilityId>(w.disabilities, item.id) })}
+                      />
+                    ))}
+                  </div>
+                </section>
               )}
-            </>
+            </div>
           )}
 
-          {/* ── WORKOUT STEP 1: Injuries & Health Issues (Lower -> Core -> Upper -> Systemic) ── */}
+          {/* ── WORKOUT STEP 1: Injuries & Health Issues ── */}
           {mode === 'workout' && step === 1 && (
-            <>
-              <p className="text-sm leading-relaxed text-zinc-400">
-                Any physical problem, joint injury, or health condition (heart, blood pressure, ACL, back, shoulder, etc.)?
-              </p>
-              <div className="grid grid-cols-2 gap-2.5">
-                {([
-                  { val: false, label: 'No', hint: 'No current injuries or conditions' },
-                  { val: true, label: 'Yes', hint: 'Choose from lower to upper body' },
-                ] as const).map((opt) => {
-                  const active = w.hasHealthIssue === opt.val
-                  return (
-                    <button
-                      key={String(opt.val)}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => updateW({ hasHealthIssue: opt.val })}
-                      className={`card flex min-h-20 flex-col items-start justify-center gap-0.5 text-left !p-3.5 ${
-                        active ? '!border-accent bg-accent/10' : ''
-                      }`}
-                    >
-                      <span className="flex w-full items-center justify-between text-base font-bold text-white">
-                        {opt.label}
-                        {active && <Check size={16} strokeWidth={3} className="text-accent" />}
-                      </span>
-                      <span className="text-xs text-zinc-400">{opt.hint}</span>
-                    </button>
-                  )
-                })}
-              </div>
+            <div className="space-y-6">
+              <BinaryChoice
+                value={w.hasHealthIssue}
+                noHint="No current injuries or medical restrictions"
+                yesHint="Choose affected joints, spine, or conditions"
+                onChange={(val) => updateW({ hasHealthIssue: val })}
+              />
 
               {w.hasHealthIssue && (
-                <div className="space-y-4 pt-1">
+                <div className="space-y-6">
                   {INJURY_GROUPS.map((grp) => (
-                    <div key={grp.group} className="space-y-2">
-                      <h3 className="px-0.5 text-xs font-semibold text-zinc-400">{grp.group}</h3>
-                      {grp.items.map((item) => {
-                        const checked = w.injuries.includes(item.id)
-                        return (
-                          <button
+                    <section key={grp.group} className="space-y-2">
+                      <h3 className="px-0.5 text-[11px] font-semibold tracking-[0.06em] text-zinc-500 uppercase">
+                        {grp.group}
+                      </h3>
+                      <div className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-card">
+                        {grp.items.map((item) => (
+                          <SelectRow
                             key={item.id}
-                            type="button"
-                            aria-pressed={checked}
-                            onClick={() => updateW({ injuries: toggleItem<InjuryId>(w.injuries, item.id) })}
-                            className={`flex min-h-14 w-full items-center gap-3 rounded-2xl border px-3.5 py-2.5 text-left transition-colors ${
-                              checked
-                                ? item.highRisk
-                                  ? 'border-amber-400/70 bg-amber-500/12'
-                                  : 'border-accent bg-accent/10'
-                                : 'border-line bg-card'
-                            }`}
-                          >
-                            <span className="min-w-0 flex-1">
-                              <span className="block text-sm font-semibold text-white">{item.label}</span>
-                              <span className="block text-xs text-zinc-400">{item.hint}</span>
-                            </span>
-                            <span className={`grid size-6 shrink-0 place-items-center rounded-full border ${
-                              checked
-                                ? item.highRisk
-                                  ? 'border-amber-400 bg-amber-400 text-[#03150e]'
-                                  : 'border-accent bg-accent text-[#03150e]'
-                                : 'border-zinc-600'
-                            }`}>
-                              {checked && <Check size={13} strokeWidth={3} />}
-                            </span>
-                          </button>
-                        )
-                      })}
-                    </div>
+                            label={item.label}
+                            hint={item.hint}
+                            checked={w.injuries.includes(item.id)}
+                            badge={item.highRisk ? 'Clearance advised' : undefined}
+                            tone={item.highRisk ? 'caution' : 'mono'}
+                            onToggle={() => updateW({ injuries: toggleItem<InjuryId>(w.injuries, item.id) })}
+                          />
+                        ))}
+                      </div>
+                    </section>
                   ))}
-                  <label className="block space-y-1">
-                    <span className="text-xs font-medium text-zinc-400">Any other injury or note (optional)</span>
+
+                  <label className="block space-y-2">
+                    <span className="text-[11px] font-semibold tracking-[0.06em] text-zinc-500 uppercase">
+                      Additional note (optional)
+                    </span>
                     <input
-                      className="field"
+                      className="field !min-h-12"
                       maxLength={200}
                       placeholder="e.g. Left meniscus surgery 6 months ago"
                       value={w.otherNotes}
@@ -317,259 +399,256 @@ export function HealthScreeningModal({
                   </label>
                 </div>
               )}
-            </>
+            </div>
           )}
 
           {/* ── WORKOUT STEP 2: Sports & Activities ── */}
           {mode === 'workout' && step === 2 && (
-            <>
-              <p className="text-sm leading-relaxed text-zinc-400">
-                Do you play sports or do other activities outside lifting? We trim overlapping volume so you stay fresh and avoid overtraining.
-              </p>
-              <div className="grid grid-cols-2 gap-2">
-                {ACTIVITY_OPTIONS.map((act) => {
-                  const checked = w.activities.includes(act.id)
-                  return (
-                    <button
-                      key={act.id}
-                      type="button"
-                      aria-pressed={checked}
-                      onClick={() => updateW({ activities: toggleItem<ActivityId>(w.activities, act.id) })}
-                      className={`flex min-h-12 items-center justify-between gap-2 rounded-2xl border px-3.5 text-sm font-medium transition-colors ${
-                        checked ? 'border-accent bg-accent/12 text-white' : 'border-line bg-card text-zinc-300'
-                      }`}
-                    >
-                      <span className="truncate">{act.label}</span>
-                      {checked && <Check size={15} strokeWidth={3} className="shrink-0 text-accent" />}
-                    </button>
-                  )
-                })}
+            <div className="space-y-5">
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between px-0.5">
+                  <span className="text-[11px] font-semibold tracking-[0.06em] text-zinc-500 uppercase">
+                    Activities
+                  </span>
+                  <span className="text-xs text-zinc-400 tabular-nums">
+                    {w.activities.length > 0 ? `${w.activities.length} selected` : 'None selected'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  {ACTIVITY_OPTIONS.map((act) => {
+                    const checked = w.activities.includes(act.id)
+                    return (
+                      <button
+                        key={act.id}
+                        type="button"
+                        aria-pressed={checked}
+                        onClick={() => updateW({ activities: toggleItem<ActivityId>(w.activities, act.id) })}
+                        className={`flex min-h-12 items-center justify-between gap-2 rounded-xl border px-3.5 text-[13.5px] font-medium transition-colors ${
+                          checked
+                            ? 'border-[var(--color-cta-bg)] bg-[var(--color-cta-bg)] text-[var(--color-cta-fg)]'
+                            : 'border-line bg-card text-zinc-200 hover:bg-white/[0.03]'
+                        }`}
+                      >
+                        <span className="truncate">{act.label}</span>
+                        {checked && <Check size={14} strokeWidth={3} className="shrink-0" />}
+                      </button>
+                    )
+                  })}
+                </div>
               </div>
 
               {w.activities.length > 0 && (
-                <div className="card flex items-center justify-between gap-3 !p-3.5">
-                  <div>
-                    <p className="text-sm font-semibold text-white">Weekly sport / cardio time</p>
-                    <p className="text-xs text-zinc-400">Helps balance leg-day &amp; recovery volume</p>
+                <div className="flex items-center justify-between gap-3 rounded-2xl border border-line bg-card px-4 py-3.5">
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-white">Weekly volume</p>
+                    <p className="mt-0.5 text-xs text-zinc-400">Balances leg day &amp; recovery load</p>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-1.5">
                     <button
                       type="button"
-                      className="icon-btn !size-10 rounded-xl bg-raised"
+                      className="icon-btn !size-9 rounded-lg border border-line bg-raised"
                       aria-label="Decrease hours"
                       onClick={() => updateW({ activityHoursPerWeek: Math.max(0, w.activityHoursPerWeek - 1) })}
                     >
-                      <Minus size={16} />
+                      <Minus size={15} />
                     </button>
-                    <span className="w-12 text-center text-sm font-bold text-white tabular-nums">
+                    <span className="w-11 text-center text-sm font-semibold text-white tabular-nums">
                       {w.activityHoursPerWeek}h
                     </span>
                     <button
                       type="button"
-                      className="icon-btn !size-10 rounded-xl bg-raised"
+                      className="icon-btn !size-9 rounded-lg border border-line bg-raised"
                       aria-label="Increase hours"
                       onClick={() => updateW({ activityHoursPerWeek: Math.min(25, w.activityHoursPerWeek + 1) })}
                     >
-                      <Plus size={16} />
+                      <Plus size={15} />
                     </button>
                   </div>
                 </div>
               )}
-            </>
+            </div>
           )}
 
           {/* ── WORKOUT STEP 3: Summary & Medical Notice ── */}
           {mode === 'workout' && step === 3 && (
-            <>
+            <div className="space-y-5">
               {workoutRules.medicalClearanceRequired && (
-                <div role="alert" className="card flex items-start gap-2.5 !border-amber-400/50 bg-amber-500/10 !p-3.5">
-                  <AlertTriangle size={18} className="mt-0.5 shrink-0 text-amber-400" />
-                  <p className="text-xs leading-relaxed text-zinc-200">
-                    Because you selected a heart, blood pressure, spinal, joint, or balance condition, please get clearance from a doctor, cardiologist, or physiotherapist before starting new training. Stop immediately for chest pain, dizziness, or sharp joint pain.
+                <div role="alert" className="flex items-start gap-3 rounded-2xl border border-amber-500/25 bg-amber-500/[0.06] px-4 py-3.5">
+                  <AlertTriangle size={17} className="mt-0.5 shrink-0 text-amber-400" />
+                  <p className="text-[12.5px] leading-relaxed text-zinc-200">
+                    Because you flagged a heart, blood pressure, spinal, joint, or balance condition, confirm clearance with a doctor or physiotherapist before starting new training.
                   </p>
                 </div>
               )}
 
-              <section className="card space-y-2.5 !p-4">
-                <div className="flex items-center gap-2">
-                  <ShieldCheck size={18} className="text-accent" />
-                  <h3 className="text-sm font-bold text-white">How your plan will adapt</h3>
+              {/* Specification sheet metrics */}
+              <div className="grid grid-cols-3 divide-x divide-line overflow-hidden rounded-2xl border border-line bg-card tabular-nums">
+                <div className="px-3 py-3.5 text-center">
+                  <p className="text-[11px] font-medium text-zinc-500 uppercase">Intensity</p>
+                  <p className="mt-1 text-sm font-semibold text-white capitalize">{workoutRules.intensityCap}</p>
                 </div>
-                <ul className="space-y-2 text-xs leading-relaxed text-zinc-300">
+                <div className="px-3 py-3.5 text-center">
+                  <p className="text-[11px] font-medium text-zinc-500 uppercase">Min rest</p>
+                  <p className="mt-1 text-sm font-semibold text-white">{workoutRules.minRestSec}s</p>
+                </div>
+                <div className="px-3 py-3.5 text-center">
+                  <p className="text-[11px] font-medium text-zinc-500 uppercase">Volume</p>
+                  <p className="mt-1 text-sm font-semibold text-white">{Math.round(workoutRules.volumeMultiplier * 100)}%</p>
+                </div>
+              </div>
+
+              <section className="overflow-hidden rounded-2xl border border-line bg-card">
+                <div className="border-b border-line px-4 py-2.5">
+                  <h3 className="text-[11px] font-semibold tracking-[0.06em] text-zinc-500 uppercase">
+                    Plan adaptations
+                  </h3>
+                </div>
+                <ul className="divide-y divide-line">
                   {workoutRules.scienceNotes.map((n, i) => (
-                    <li key={i} className="flex items-start gap-2">
-                      <Check size={14} className="mt-0.5 shrink-0 text-accent" />
+                    <li key={i} className="flex items-start gap-3 px-4 py-3 text-[13px] leading-relaxed text-zinc-300">
+                      <Check size={14} strokeWidth={2.5} className="mt-1 shrink-0 text-zinc-400" />
                       <span>{n}</span>
                     </li>
                   ))}
                 </ul>
-                <div className="border-t border-line pt-2.5 text-xs text-zinc-400 tabular-nums">
-                  Intensity cap: <strong className="text-white">{workoutRules.intensityCap}</strong> · Min rest: <strong className="text-white">{workoutRules.minRestSec}s</strong> · Volume: <strong className="text-white">{Math.round(workoutRules.volumeMultiplier * 100)}%</strong>
-                </div>
               </section>
 
-              <button
-                type="button"
-                aria-pressed={rebuild}
-                onClick={() => setRebuild((v) => !v)}
-                className={`flex min-h-14 w-full items-center gap-3 rounded-2xl border px-4 py-3 text-left transition-colors ${
-                  rebuild ? 'border-accent bg-accent/10' : 'border-line bg-card'
-                }`}
-              >
-                <span className="min-w-0 flex-1">
-                  <span className="block text-sm font-semibold text-white">Apply safety swaps to my program</span>
-                  <span className="block text-xs text-zinc-400">Rebuilds generated program routines with safe alternatives</span>
-                </span>
-                <span className={`grid size-6 shrink-0 place-items-center rounded-full border ${rebuild ? 'border-accent bg-accent text-[#03150e]' : 'border-zinc-600'}`}>
-                  {rebuild && <Check size={13} strokeWidth={3} />}
-                </span>
-              </button>
+              <div className="overflow-hidden rounded-2xl border border-line bg-card">
+                <SelectRow
+                  label="Apply safety swaps to my program"
+                  hint="Rebuilds generated routines with safe alternatives"
+                  checked={rebuild}
+                  onToggle={() => setRebuild((v) => !v)}
+                />
+              </div>
 
-              <p className="text-[11px] leading-relaxed text-zinc-500">
-                Educational guidance inspired by ACSM &amp; PAR-Q+ screening principles — not medical advice or diagnosis. Saved privately on this device.
+              <p className="text-[11.5px] leading-relaxed text-zinc-500">
+                Educational guidance aligned with ACSM &amp; PAR-Q+ screening principles — not medical advice or diagnosis.
               </p>
-            </>
+            </div>
           )}
 
           {/* ── DIET STEP 0: Intolerances & Allergies ── */}
           {mode === 'diet' && step === 0 && (
-            <>
-              <p className="text-sm leading-relaxed text-zinc-400">
-                Select any food intolerances or allergies. Smart Coach swaps suggestions automatically and Food Search warns you before logging.
-              </p>
-              <div className="space-y-2">
-                {INTOLERANCE_OPTIONS.map((item) => {
-                  const checked = d.intolerances.includes(item.id)
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      aria-pressed={checked}
-                      onClick={() => updateD({ intolerances: toggleItem<IntoleranceId>(d.intolerances, item.id) })}
-                      className={`flex min-h-14 w-full items-center gap-3 rounded-2xl border px-3.5 py-2.5 text-left transition-colors ${
-                        checked ? 'border-accent bg-accent/10' : 'border-line bg-card'
-                      }`}
-                    >
-                      <span className="min-w-0 flex-1">
-                        <span className="block text-sm font-semibold text-white">{item.label}</span>
-                        <span className="block text-xs text-zinc-400">{item.hint}</span>
-                      </span>
-                      <span className={`grid size-6 shrink-0 place-items-center rounded-full border ${checked ? 'border-accent bg-accent text-[#03150e]' : 'border-zinc-600'}`}>
-                        {checked && <Check size={13} strokeWidth={3} />}
-                      </span>
-                    </button>
-                  )
-                })}
+            <section className="space-y-2.5" aria-label="Food intolerances and allergies">
+              <div className="flex items-center justify-between px-0.5">
+                <h3 className="text-[11px] font-semibold tracking-[0.06em] text-zinc-500 uppercase">
+                  Common triggers
+                </h3>
+                <span className="text-xs text-zinc-400 tabular-nums">
+                  {d.intolerances.length > 0 ? `${d.intolerances.length} selected` : 'None selected'}
+                </span>
               </div>
-            </>
+              <div className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-card">
+                {INTOLERANCE_OPTIONS.map((item) => (
+                  <SelectRow
+                    key={item.id}
+                    label={item.label}
+                    hint={item.hint}
+                    checked={d.intolerances.includes(item.id)}
+                    onToggle={() => updateD({ intolerances: toggleItem<IntoleranceId>(d.intolerances, item.id) })}
+                  />
+                ))}
+              </div>
+            </section>
           )}
 
           {/* ── DIET STEP 1: Clinical & Metabolic Conditions ── */}
           {mode === 'diet' && step === 1 && (
-            <>
-              <p className="text-sm leading-relaxed text-zinc-400">
-                Any health factors we should factor into your calories, fiber, and food suggestions?
-              </p>
-              <div className="space-y-2">
-                {DIET_CONDITION_OPTIONS.map((item) => {
-                  const checked = d.conditions.includes(item.id)
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      aria-pressed={checked}
-                      onClick={() => updateD({ conditions: toggleItem<DietConditionId>(d.conditions, item.id) })}
-                      className={`flex min-h-14 w-full items-center gap-3 rounded-2xl border px-3.5 py-2.5 text-left transition-colors ${
-                        checked ? 'border-amber-400/70 bg-amber-500/10' : 'border-line bg-card'
-                      }`}
-                    >
-                      <span className="min-w-0 flex-1">
-                        <span className="block text-sm font-semibold text-white">{item.label}</span>
-                        <span className="block text-xs text-zinc-400">{item.hint}</span>
-                      </span>
-                      <span className={`grid size-6 shrink-0 place-items-center rounded-full border ${checked ? 'border-amber-400 bg-amber-400 text-[#03150e]' : 'border-zinc-600'}`}>
-                        {checked && <Check size={13} strokeWidth={3} />}
-                      </span>
-                    </button>
-                  )
-                })}
+            <section className="space-y-2.5" aria-label="Health and clinical needs">
+              <div className="flex items-center justify-between px-0.5">
+                <h3 className="text-[11px] font-semibold tracking-[0.06em] text-zinc-500 uppercase">
+                  Health factors
+                </h3>
+                <span className="text-xs text-zinc-400 tabular-nums">
+                  {d.conditions.length > 0 ? `${d.conditions.length} selected` : 'None selected'}
+                </span>
               </div>
-            </>
+              <div className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-card">
+                {DIET_CONDITION_OPTIONS.map((item) => (
+                  <SelectRow
+                    key={item.id}
+                    label={item.label}
+                    hint={item.hint}
+                    checked={d.conditions.includes(item.id)}
+                    tone="caution"
+                    onToggle={() => updateD({ conditions: toggleItem<DietConditionId>(d.conditions, item.id) })}
+                  />
+                ))}
+              </div>
+            </section>
           )}
 
           {/* ── DIET STEP 2: Summary ── */}
           {mode === 'diet' && step === 2 && dietPlan && (
-            <>
+            <div className="space-y-5">
               {dietPlan.medicalNote && (
-                <div role="alert" className="card flex items-start gap-2.5 !border-amber-400/50 bg-amber-500/10 !p-3.5">
-                  <AlertTriangle size={18} className="mt-0.5 shrink-0 text-amber-400" />
-                  <p className="text-xs leading-relaxed text-zinc-200">{dietPlan.medicalNote}</p>
+                <div role="alert" className="flex items-start gap-3 rounded-2xl border border-amber-500/25 bg-amber-500/[0.06] px-4 py-3.5">
+                  <AlertTriangle size={17} className="mt-0.5 shrink-0 text-amber-400" />
+                  <p className="text-[12.5px] leading-relaxed text-zinc-200">{dietPlan.medicalNote}</p>
                 </div>
               )}
 
-              <section className="card space-y-2.5 !p-4">
-                <div className="flex items-center gap-2">
-                  <ShieldCheck size={18} className="text-accent" />
-                  <h3 className="text-sm font-bold text-white">Your nutrition guardrails</h3>
+              <section className="overflow-hidden rounded-2xl border border-line bg-card">
+                <div className="border-b border-line px-4 py-2.5">
+                  <h3 className="text-[11px] font-semibold tracking-[0.06em] text-zinc-500 uppercase">
+                    Active guardrails
+                  </h3>
                 </div>
                 {dietPlan.rules.length > 0 ? (
-                  <ul className="space-y-2 text-xs leading-relaxed text-zinc-300">
+                  <ul className="divide-y divide-line">
                     {dietPlan.rules.map((r, i) => (
-                      <li key={i} className="flex items-start gap-2">
-                        <Check size={14} className="mt-0.5 shrink-0 text-accent" />
+                      <li key={i} className="flex items-start gap-3 px-4 py-3 text-[13px] leading-relaxed text-zinc-300">
+                        <Check size={14} strokeWidth={2.5} className="mt-1 shrink-0 text-zinc-400" />
                         <span>{r}</span>
                       </li>
                     ))}
                   </ul>
                 ) : (
-                  <p className="text-xs text-zinc-400">No restrictions selected — balanced evidence-based macros and 30g/day fiber target apply.</p>
+                  <p className="px-4 py-4 text-[13px] leading-relaxed text-zinc-400">
+                    No restrictions selected — balanced macros and a 30g/day fiber baseline apply.
+                  </p>
                 )}
               </section>
 
-              {targets && (dietPlan.rules.length > 0) && (
-                <button
-                  type="button"
-                  aria-pressed={applyDietTargets}
-                  onClick={() => setApplyDietTargets((v) => !v)}
-                  className={`flex min-h-14 w-full items-center gap-3 rounded-2xl border px-4 py-3 text-left transition-colors ${
-                    applyDietTargets ? 'border-accent bg-accent/10' : 'border-line bg-card'
-                  }`}
-                >
-                  <span className="min-w-0 flex-1">
-                    <span className="block text-sm font-semibold text-white">Update daily fiber &amp; macro targets</span>
-                    <span className="block text-xs text-zinc-400 tabular-nums">
-                      P {dietPlan.adjustedTargets.proteinG}g · C {dietPlan.adjustedTargets.carbsG}g · F {dietPlan.adjustedTargets.fatG}g · Fiber {dietPlan.fiberGoalG}g · Water {dietPlan.adjustedTargets.waterMl}ml
-                    </span>
-                  </span>
-                  <span className={`grid size-6 shrink-0 place-items-center rounded-full border ${applyDietTargets ? 'border-accent bg-accent text-[#03150e]' : 'border-zinc-600'}`}>
-                    {applyDietTargets && <Check size={13} strokeWidth={3} />}
-                  </span>
-                </button>
+              {targets && dietPlan.rules.length > 0 && (
+                <div className="overflow-hidden rounded-2xl border border-line bg-card">
+                  <SelectRow
+                    label="Update daily fiber & macro targets"
+                    hint={`P ${dietPlan.adjustedTargets.proteinG}g · C ${dietPlan.adjustedTargets.carbsG}g · F ${dietPlan.adjustedTargets.fatG}g · Fiber ${dietPlan.fiberGoalG}g · Water ${dietPlan.adjustedTargets.waterMl}ml`}
+                    checked={applyDietTargets}
+                    onToggle={() => setApplyDietTargets((v) => !v)}
+                  />
+                </div>
               )}
 
-              <p className="text-[11px] leading-relaxed text-zinc-500">
-                Educational nutrition guidance (AHA / ADA / DASH aligned) — not medical treatment. Saved privately on this device.
+              <p className="text-[11.5px] leading-relaxed text-zinc-500">
+                Educational nutrition guidance (AHA / ADA / DASH aligned) — not medical treatment.
               </p>
-            </>
+            </div>
           )}
         </div>
 
-        {/* Sticky footer */}
-        <footer className="flex gap-2 border-t border-line pt-3">
-          <button type="button" className="btn btn-ghost flex-1" onClick={skipForNow}>
+        {/* Clean opaque bottom action bar */}
+        <footer className="flex shrink-0 gap-2.5 border-t border-line pt-3.5">
+          <button type="button" className="btn btn-ghost flex-1 !min-h-[3.1rem]" onClick={skipForNow}>
             Skip
           </button>
           {step < totalSteps - 1 ? (
-            <button type="button" className="btn btn-primary flex-[1.6]" onClick={() => setStep((s) => s + 1)}>
-              Continue
+            <button type="button" className="btn btn-primary flex-[1.7] !min-h-[3.1rem]" onClick={() => setStep((s) => s + 1)}>
+              <span>Continue</span>
+              <ArrowRight size={16} />
             </button>
           ) : (
-            <button type="button" className="btn btn-primary flex-[1.6]" onClick={finish}>
-              Save &amp; Apply
+            <button type="button" className="btn btn-primary flex-[1.7] !min-h-[3.1rem]" onClick={finish}>
+              <span>Save &amp; Apply</span>
+              <Check size={16} strokeWidth={2.5} />
             </button>
           )}
         </footer>
       </div>
     </div>
   )
+
+  return typeof document !== 'undefined' ? createPortal(modal, document.body) : modal
 }

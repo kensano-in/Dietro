@@ -23,6 +23,15 @@ describe('gateway', () => {
   it('rejects foreign origins', async () => {
     expect((await post(text, { origin: 'https://evil.test' })).status).toBe(403)
   })
+  it('allows reverse-proxied same-origin requests via x-forwarded-host', async () => {
+    vi.stubEnv('GEMINI_API_KEY', 'k')
+    fetchMock.mockResolvedValueOnce(ok())
+    const res = await post(text, {
+      origin: 'https://preview.run.app',
+      'x-forwarded-host': 'preview.run.app, proxy.internal',
+    })
+    expect(res.status).toBe(200)
+  })
   it('rejects unknown providers, extra fields and remote image URLs', async () => {
     expect((await post({ ...text, provider: 'http://169.254.169.254' })).status).toBe(400)
     expect((await post({ ...text, url: 'https://evil.test' })).status).toBe(400)

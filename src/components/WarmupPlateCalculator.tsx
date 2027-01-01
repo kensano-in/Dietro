@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
-import { Calculator, Flame, Plus, X } from 'lucide-react'
+import { Calculator, Check, Flame, Plus, X } from 'lucide-react'
 import type { WeightUnitPref } from '../lib/workoutData.ts'
+import { displayToKg } from '../lib/workoutMath.ts'
 import { computePlateBreakdown, computeWarmupSets, type PlateItem } from '../lib/smartCoach.ts'
 import { useBodyScrollLock, useEscapeKey, useSheetDrag } from './ui.tsx'
 
@@ -124,7 +125,7 @@ function SymmetricBarbell({
           <span aria-hidden="true"> · </span>
           {perSideWeight > 0 ? `${perSideWeight} ${unit}/side` : 'empty'}
         </span>
-        <span className="font-bold text-accent">{achievedTotal} {unit}</span>
+        <span className="font-bold text-white">{achievedTotal} {unit}</span>
       </div>
 
       <svg
@@ -275,18 +276,28 @@ function SymmetricBarbell({
 export function WarmupPlateCalculator({
   unit,
   initialWeightDisplay,
+  initialBarWeightDisplay,
   exerciseName,
+  onBarWeightChange,
+  onApplyWorkingWeight,
   onInsertWarmups,
+  onApplyBoth,
   onClose,
 }: {
   unit: WeightUnitPref
   initialWeightDisplay?: number
+  initialBarWeightDisplay?: number
   exerciseName?: string
+  onBarWeightChange?: (barWeightKg: number) => void
+  onApplyWorkingWeight?: (workingWeightKg: number, barWeightKg: number) => void
   onInsertWarmups?: (sets: { weightKg: number; reps: number }[]) => void
+  onApplyBoth?: (workingWeightKg: number, barWeightKg: number, warmups: { weightKg: number; reps: number }[]) => void
   onClose: () => void
 }) {
-  const [tab, setTab] = useState<'warmup' | 'plates'>(onInsertWarmups ? 'warmup' : 'plates')
-  const [barWeight, setBarWeight] = useState<number>(() => getStoredBarWeight(unit))
+  const [tab, setTab] = useState<'warmup' | 'plates'>(onInsertWarmups || onApplyBoth ? 'warmup' : 'plates')
+  const [barWeight, setBarWeight] = useState<number>(() =>
+    initialBarWeightDisplay !== undefined ? initialBarWeightDisplay : getStoredBarWeight(unit),
+  )
   const [targetWeight, setTargetWeight] = useState<string>(() => {
     const start = initialWeightDisplay && initialWeightDisplay > 0 ? initialWeightDisplay : unit === 'lbs' ? 135 : 60
     return String(start)
@@ -297,6 +308,8 @@ export function WarmupPlateCalculator({
 
   const barPresets = unit === 'lbs' ? BAR_PRESETS_LBS : BAR_PRESETS_KG
   const targetNum = Math.max(0, Number(targetWeight) || 0)
+  const targetKg = displayToKg(targetNum, unit)
+  const barKg = displayToKg(barWeight, unit)
 
   const breakdown = useMemo(
     () => computePlateBreakdown(targetNum, barWeight, unit),
@@ -309,12 +322,13 @@ export function WarmupPlateCalculator({
 
   function selectBar(val: number) {
     setBarWeight(val)
+    const kgVal = unit === 'lbs' ? Math.round((val / 2.20462262) * 10) / 10 : val
     try {
-      const kgVal = unit === 'lbs' ? Math.round((val / 2.20462262) * 10) / 10 : val
       localStorage.setItem('dietro_bar_weight_kg', String(kgVal))
     } catch {
       /* ignore */
     }
+    onBarWeightChange?.(kgVal)
   }
 
   return (
@@ -367,7 +381,9 @@ export function WarmupPlateCalculator({
               type="button"
               onClick={() => setTab('warmup')}
               className={`flex min-h-10 items-center justify-center gap-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
-                tab === 'warmup' ? 'bg-accent text-[#03150e]' : 'text-zinc-400 hover:text-white'
+                tab === 'warmup'
+                  ? 'bg-[var(--color-cta-bg)] text-[var(--color-cta-fg)]'
+                  : 'text-zinc-400 hover:text-white'
               }`}
             >
               <Flame size={14} /> Warm-up Sets
@@ -376,7 +392,9 @@ export function WarmupPlateCalculator({
               type="button"
               onClick={() => setTab('plates')}
               className={`flex min-h-10 items-center justify-center gap-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
-                tab === 'plates' ? 'bg-accent text-[#03150e]' : 'text-zinc-400 hover:text-white'
+                tab === 'plates'
+                  ? 'bg-[var(--color-cta-bg)] text-[var(--color-cta-fg)]'
+                  : 'text-zinc-400 hover:text-white'
               }`}
             >
               <Calculator size={14} /> Plate Loader
@@ -410,8 +428,8 @@ export function WarmupPlateCalculator({
                     onClick={() => selectBar(preset)}
                     className={`min-h-11 rounded-xl text-xs font-bold tabular-nums transition-colors ${
                       barWeight === preset
-                        ? 'bg-accent text-[#03150e]'
-                        : 'border border-line bg-raised text-zinc-300 hover:border-accent/40'
+                        ? 'bg-[var(--color-cta-bg)] text-[var(--color-cta-fg)]'
+                        : 'border border-line bg-raised text-zinc-300 hover:border-zinc-500'
                     }`}
                   >
                     {preset === 0 ? 'None' : preset}
@@ -472,6 +490,19 @@ export function WarmupPlateCalculator({
                   </p>
                 )}
               </div>
+
+              {onApplyWorkingWeight && targetNum > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onApplyWorkingWeight(targetKg, barKg)
+                    onClose()
+                  }}
+                  className="btn btn-primary w-full !min-h-12"
+                >
+                  <Check size={16} strokeWidth={2.5} /> Apply {breakdown.achievedTotal > 0 ? breakdown.achievedTotal : targetNum} {unit} to Working Sets
+                </button>
+              )}
             </div>
           ) : (
             <div className="space-y-3">
@@ -494,30 +525,62 @@ export function WarmupPlateCalculator({
                     </div>
                   </div>
                 ))}
-                <div className="flex items-center gap-3 bg-accent/10 px-4 py-3">
-                  <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-accent text-xs font-bold text-[#03150e]">
+                <div className="flex items-center gap-3 bg-white/[0.06] px-4 py-3">
+                  <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-[var(--color-cta-bg)] text-xs font-bold text-[var(--color-cta-fg)]">
                     1
                   </span>
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-bold text-white tabular-nums">
                       {targetNum} {unit} — Working Sets
                     </p>
-                    <p className="text-[11px] text-accent">Rest 2–3 min before your first heavy set</p>
+                    <p className="text-[11px] text-zinc-300">Rest 2–3 min before your first heavy set</p>
                   </div>
                 </div>
               </div>
 
-              {onInsertWarmups && warmupPlan.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onInsertWarmups(warmupPlan.map((w) => ({ weightKg: w.weightKg, reps: w.reps })))
-                    onClose()
-                  }}
-                  className="btn btn-primary w-full !min-h-12"
-                >
-                  <Plus size={16} /> Insert {warmupPlan.length} Warm-up Sets
-                </button>
+              {onApplyBoth && targetNum > 0 && warmupPlan.length > 0 ? (
+                <div className="space-y-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onApplyBoth(
+                        targetKg,
+                        barKg,
+                        warmupPlan.map((w) => ({ weightKg: w.weightKg, reps: w.reps })),
+                      )
+                      onClose()
+                    }}
+                    className="btn btn-primary w-full !min-h-12"
+                  >
+                    <Plus size={16} /> Apply {targetNum} {unit} + {warmupPlan.length} Warm-ups
+                  </button>
+                  {onInsertWarmups && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onInsertWarmups(warmupPlan.map((w) => ({ weightKg: w.weightKg, reps: w.reps })))
+                        onClose()
+                      }}
+                      className="btn btn-ghost w-full !min-h-10 text-xs"
+                    >
+                      Insert warm-up sets only
+                    </button>
+                  )}
+                </div>
+              ) : (
+                onInsertWarmups &&
+                warmupPlan.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onInsertWarmups(warmupPlan.map((w) => ({ weightKg: w.weightKg, reps: w.reps })))
+                      onClose()
+                    }}
+                    className="btn btn-primary w-full !min-h-12"
+                  >
+                    <Plus size={16} /> Insert {warmupPlan.length} Warm-up Sets
+                  </button>
+                )
               )}
             </div>
           )}

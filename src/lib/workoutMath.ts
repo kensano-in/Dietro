@@ -56,8 +56,13 @@ export function estimateOneRepMax(weightKg: number, reps: number): number {
 export function computeSessionTotals(exercises: WorkoutExercise[], bodyWeightKg = 70, durationSec = 0) {
   let totalVolumeKg = 0
   let completedSets = 0
+  let skippedSets = 0
   for (const ex of exercises) {
     for (const s of ex.sets) {
+      if (s.skipped) {
+        skippedSets += 1
+        continue
+      }
       if (!s.completed) continue
       completedSets += 1
       if (s.type !== 'warmup' && s.weightKg > 0 && s.reps > 0) {
@@ -70,7 +75,7 @@ export function computeSessionTotals(exercises: WorkoutExercise[], bodyWeightKg 
   const caloriesBurned = completedSets > 0
     ? Math.round((minutes * 4.5 * Math.max(45, bodyWeightKg)) / 60 + completedSets * 4)
     : 0
-  return { totalVolumeKg: Math.round(totalVolumeKg), completedSets, caloriesBurned }
+  return { totalVolumeKg: Math.round(totalVolumeKg), completedSets, skippedSets, caloriesBurned }
 }
 
 export interface ExerciseHistoryPoint {
@@ -94,7 +99,7 @@ export function getExerciseHistory(
   for (const sess of sorted) {
     const matching = sess.exercises.filter((e) => e.exerciseId === exerciseId)
     if (matching.length === 0) continue
-    const allSets = matching.flatMap((m) => m.sets).filter((s) => s.completed)
+    const allSets = matching.flatMap((m) => m.sets).filter((s) => s.completed && !s.skipped)
     if (allSets.length === 0) continue
     let heaviestKg = 0
     let best1RMKg = 0
@@ -226,6 +231,12 @@ export interface ActiveWorkoutDraft {
   name: string
   routineId?: string
   startedAt: number
+  /** Cumulative seconds spent resting during this workout. */
+  totalRestSec?: number
+  /** Absolute epoch ms when active rest timer ends (survives minimize/reload/sleep). */
+  restEndsAt?: number
+  /** Total duration of the currently active rest countdown in seconds. */
+  restTotalSec?: number
   exercises: WorkoutExercise[]
 }
 

@@ -1,4 +1,5 @@
-import { AlertTriangle, Plus, Trophy, X } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import { AlertTriangle, BookmarkPlus, Plus, RotateCcw, Share2, Star, Trophy, X } from 'lucide-react'
 import type { Slug } from 'react-muscle-highlighter'
 import { getExerciseCaution, type WorkoutHealthScreening } from '../lib/healthProfile.ts'
 import { getSmartSubstitutes } from '../lib/smartCoach.ts'
@@ -11,11 +12,15 @@ import {
 } from '../lib/workoutData.ts'
 import {
   formatVolume,
+  formatWeight,
   formatWorkoutDuration,
   getTrainedMuscles,
 } from '../lib/workoutMath.ts'
+import { buildSessionSummaryInsights } from '../lib/workoutSummaryInsights.ts'
 import { ExerciseRowThumb } from './ExerciseDemoStage.tsx'
 import { DualMusclePreview, SLUG_LABEL } from './MuscleSvg.tsx'
+import { SharePosterModal } from './SharePosterModal.tsx'
+import { ToggleSwitch, useBodyScrollLock, useEscapeKey, useFocusRestore } from './ui.tsx'
 
 export interface MuscleBreakdownRow {
   muscle: MuscleId
@@ -29,65 +34,274 @@ export interface MuscleBreakdownRow {
 
 export function WorkoutSummaryModal({
   summary,
+  sessions = [],
   customExercises,
   unit,
   gender,
+  bodyWeightKg,
+  doneLabel = 'Done',
+  onRepeat,
+  onSaveAsRoutine,
   onDone,
 }: {
   summary: WorkoutSession
+  sessions?: WorkoutSession[]
   customExercises: ExerciseDef[]
   unit: WeightUnitPref
   gender: 'male' | 'female'
+  bodyWeightKg?: number
+  doneLabel?: string
+  onRepeat?: () => void
+  onSaveAsRoutine?: () => void
   onDone: () => void
 }) {
+  const [showPoster, setShowPoster] = useState(false)
   const trained = getTrainedMuscles(summary.exercises, customExercises, true)
+  const insights = useMemo(
+    () => buildSessionSummaryInsights(summary, sessions, customExercises, unit, bodyWeightKg),
+    [summary, sessions, customExercises, unit, bodyWeightKg],
+  )
+  const hasPr = insights.prTotalCount > 0 || insights.prHighlights.length > 0
+  const spotlight = insights.prHighlights[0] ?? insights.topLift
+  const sumPct = insights.muscleShare.reduce((s, r) => s + r.pct, 0) || 100
+  const barShades = ['bg-zinc-100', 'bg-zinc-400', 'bg-zinc-600', 'bg-zinc-800']
+
   return (
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Workout complete"
-      className="fixed inset-0 z-50 flex flex-col justify-between bg-black p-5 pt-[max(2rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))] text-white"
+      aria-label="Workout summary"
+      className="fixed inset-0 z-50 flex flex-col bg-[#070709] text-white"
     >
-      <div className="mx-auto w-full max-w-md space-y-5 text-center">
-        <div className="mx-auto grid size-16 place-items-center rounded-full bg-accent/20 text-accent">
-          <Trophy size={30} />
+      <div className="mx-auto min-h-0 w-full max-w-md flex-1 overflow-y-auto px-5 pt-[max(1.75rem,env(safe-area-inset-top))] pb-6">
+        <div className="space-y-5">
+          {/* Header */}
+          <div className="flex items-start justify-between gap-3 border-b border-line pb-4">
+            <div className="min-w-0">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-zinc-400">
+                {insights.splitLabel} · {insights.intensityTag}
+              </p>
+              <h2 className="mt-1 truncate text-2xl font-extrabold tracking-tight text-white">
+                {summary.name}
+              </h2>
+              <p className="mt-0.5 text-xs text-zinc-500">
+                {new Date(summary.startedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })} · {insights.exercisesPerformed.length} exercise{insights.exercisesPerformed.length === 1 ? '' : 's'}
+                {(summary.skippedSets ?? 0) > 0 ? ` · ${summary.skippedSets} skipped` : ''}
+              </p>
+            </div>
+            <div
+              className={`grid size-11 shrink-0 place-items-center rounded-xl border ${
+                hasPr
+                  ? 'border-amber-400/40 bg-amber-400/10 text-amber-300'
+                  : 'border-line bg-raised text-zinc-200'
+              }`}
+            >
+              <Trophy size={20} />
+            </div>
+          </div>
+
+          {/* Architectural KPI Strip */}
+          <div className="space-y-2 border-b border-line pb-4">
+            <div className="grid grid-cols-4 divide-x divide-line">
+              <div className="pr-2">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">Volume</p>
+                <p className="mt-1 truncate text-sm font-extrabold text-white tabular-nums">
+                  {formatVolume(summary.totalVolumeKg, unit)}
+                </p>
+              </div>
+              <div className="px-2">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">Time</p>
+                <p className="mt-1 truncate text-sm font-extrabold text-white tabular-nums">
+                  {formatWorkoutDuration(summary.durationSec)}
+                </p>
+              </div>
+              <div className="px-2">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">Sets</p>
+                <p className="mt-1 truncate text-sm font-extrabold text-white tabular-nums">
+                  {summary.completedSets}
+                  {insights.totalReps > 0 ? <span className="font-medium text-zinc-500">/{insights.totalReps}r</span> : null}
+                </p>
+              </div>
+              <div className="pl-2">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">Burn</p>
+                <p className="mt-1 truncate text-sm font-extrabold text-white tabular-nums">
+                  {summary.caloriesBurned}
+                </p>
+              </div>
+            </div>
+            {(summary.totalRestSec ?? 0) > 0 || insights.avgVolumePerSetKg > 0 || insights.volumePerMinKg > 0 ? (
+              <p className="text-[11px] text-zinc-500 tabular-nums">
+                {(summary.totalRestSec ?? 0) > 0
+                  ? `Active ${formatWorkoutDuration(summary.activeSec ?? Math.max(0, summary.durationSec - (summary.totalRestSec ?? 0)))} · Rest ${formatWorkoutDuration(summary.totalRestSec ?? 0)}`
+                  : `Avg ${formatWeight(insights.avgVolumePerSetKg, unit)}/set`}
+                {insights.volumePerMinKg > 0 ? ` · ${formatWeight(insights.volumePerMinKg, unit)}/min` : ''}
+                {insights.peakStrengthRatioLabel ? ` · Peak ${insights.peakStrengthRatioLabel}` : ''}
+              </p>
+            ) : null}
+          </div>
+
+          {/* High PR / Peak Lift Spotlight */}
+          {spotlight && (
+            <div
+              className={`rounded-2xl border p-4 ${
+                hasPr
+                  ? 'border-amber-400/40 bg-amber-400/[0.06]'
+                  : 'border-line bg-card/70'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span
+                  className={`inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.12em] ${
+                    hasPr ? 'text-amber-300' : 'text-zinc-400'
+                  }`}
+                >
+                  {hasPr && <Star size={12} fill="currentColor" />}
+                  {hasPr
+                    ? `${insights.prTotalCount} New Personal Record${insights.prTotalCount === 1 ? '' : 's'}`
+                    : 'Peak Lift'}
+                </span>
+                {spotlight.bestE1RMKg > 0 && (
+                  <span className="text-[11px] font-semibold text-zinc-400 tabular-nums">
+                    e1RM {formatWeight(spotlight.bestE1RMKg, unit)}
+                  </span>
+                )}
+              </div>
+              <div className="mt-2 flex items-baseline justify-between gap-3">
+                <p className="truncate text-base font-bold text-white">{spotlight.name}</p>
+                <p className={`shrink-0 text-base font-extrabold tabular-nums ${hasPr ? 'text-amber-300' : 'text-zinc-100'}`}>
+                  {spotlight.topSetLabel}
+                </p>
+              </div>
+              <p className="mt-1 text-xs text-zinc-400 tabular-nums">
+                {spotlight.prKinds.includes('weight') && spotlight.previousBestWeightKg > 0
+                  ? `Weight PR: ${formatWeight(spotlight.previousBestWeightKg, unit)} → ${formatWeight(spotlight.topWeightKg, unit)}`
+                  : spotlight.prKinds.includes('e1rm') && spotlight.previousBestE1RMKg > 0
+                    ? `Est. 1RM PR: ${formatWeight(spotlight.previousBestE1RMKg, unit)} → ${formatWeight(spotlight.bestE1RMKg, unit)}`
+                    : `${spotlight.workingSets} working sets · ${formatVolume(spotlight.volumeKg, unit)} lifted`}
+              </p>
+            </div>
+          )}
+
+          {/* Exercises Performed Ledger */}
+          {insights.exercisesPerformed.length > 0 && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+                <span>Exercises Performed</span>
+                <span>Top Set</span>
+              </div>
+              <div className="divide-y divide-line/80 border-t border-b border-line">
+                {insights.exercisesPerformed.map((row, idx) => {
+                  const isPr = row.prKinds.length > 0
+                  return (
+                    <div key={row.exerciseId + idx} className="flex items-center justify-between gap-3 py-2.5">
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <span className="w-5 shrink-0 text-[11px] font-bold text-zinc-600 tabular-nums">
+                          {String(idx + 1).padStart(2, '0')}
+                        </span>
+                        <div className="min-w-0">
+                          <p className="truncate text-xs font-semibold text-zinc-100">
+                            {row.name}
+                            {isPr && (
+                              <span className="ml-1.5 text-[11px] font-bold uppercase tracking-wider text-amber-300">
+                                ★ PR
+                              </span>
+                            )}
+                          </p>
+                          <p className="text-[11px] text-zinc-500 tabular-nums">
+                            {row.completedSets} sets
+                            {row.volumeKg > 0 ? ` · ${formatVolume(row.volumeKg, unit)}` : ''}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="shrink-0 text-right tabular-nums">
+                        <p className={`text-xs font-bold ${isPr ? 'text-amber-300' : 'text-zinc-200'}`}>
+                          {row.topSetLabel}
+                        </p>
+                        {row.bestE1RMKg > 0 && (
+                          <p className="text-[11px] text-zinc-500">
+                            1RM {formatWeight(row.bestE1RMKg, unit)}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Muscle Distribution & Anatomy */}
+          <div className="space-y-3 pt-1">
+            {insights.muscleShare.length > 0 && (
+              <div className="space-y-2">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+                  Muscle Distribution
+                </p>
+                <div className="flex h-2.5 w-full gap-1 overflow-hidden">
+                  {insights.muscleShare.map((m, i) => (
+                    <div
+                      key={m.label}
+                      className={`h-full rounded-sm ${barShades[i] ?? 'bg-zinc-700'}`}
+                      style={{ width: `${(m.pct / sumPct) * 100}%` }}
+                    />
+                  ))}
+                </div>
+                <p className="text-xs text-zinc-400 tabular-nums">
+                  {insights.muscleShare.map((m) => `${m.label} ${m.pct}%`).join(' · ')}
+                </p>
+              </div>
+            )}
+
+            <div className="flex justify-center pt-1">
+              <DualMusclePreview primary={trained.primary} secondary={trained.secondary} size={52} gender={gender} darkSurface />
+            </div>
+          </div>
+
         </div>
-        <div>
-          <h2 className="text-2xl font-bold">Workout Complete!</h2>
-          <p className="mt-1 text-sm text-zinc-400">{summary.name}</p>
-        </div>
-        <div className="card grid grid-cols-2 divide-x divide-y divide-line overflow-hidden !p-0 text-left">
-          <div className="p-4">
-            <p className="text-xs text-zinc-400">Duration</p>
-            <p className="mt-1 text-lg font-bold tabular-nums">{formatWorkoutDuration(summary.durationSec)}</p>
+      </div>
+
+      <div className="mx-auto w-full max-w-md shrink-0 space-y-2.5 border-t border-line bg-[#070709] px-5 pt-3 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+        {(onRepeat || onSaveAsRoutine) && (
+          <div className="grid grid-cols-2 gap-2.5">
+            {onRepeat && (
+              <button type="button" onClick={onRepeat} className="btn btn-primary !min-h-11 text-sm">
+                <RotateCcw size={15} /> Repeat Workout
+              </button>
+            )}
+            {onSaveAsRoutine && (
+              <button type="button" onClick={onSaveAsRoutine} className="btn btn-ghost !min-h-11 text-sm">
+                <BookmarkPlus size={15} /> Save Routine
+              </button>
+            )}
           </div>
-          <div className="p-4">
-            <p className="text-xs text-zinc-400">Volume</p>
-            <p className="mt-1 text-lg font-bold tabular-nums">{formatVolume(summary.totalVolumeKg, unit)}</p>
-          </div>
-          <div className="p-4">
-            <p className="text-xs text-zinc-400">Completed Sets</p>
-            <p className="mt-1 text-lg font-bold tabular-nums">{summary.completedSets}</p>
-          </div>
-          <div className="p-4">
-            <p className="text-xs text-zinc-400">Est. Burn</p>
-            <p className="mt-1 text-lg font-bold tabular-nums">{summary.caloriesBurned} kcal</p>
-          </div>
-        </div>
-        {(summary.prCount ?? 0) > 0 && (
-          <p className="rounded-xl border border-amber-500/40 bg-amber-500/10 py-2.5 text-sm font-semibold text-amber-300">
-            {summary.prCount} new personal {summary.prCount === 1 ? 'record' : 'records'}!
-          </p>
         )}
-        <div className="flex justify-center pt-2">
-          <DualMusclePreview primary={trained.primary} secondary={trained.secondary} size={56} gender={gender} darkSurface />
+        <div className="grid grid-cols-2 gap-2.5">
+          <button
+            type="button"
+            onClick={() => setShowPoster(true)}
+            className="btn btn-ghost !min-h-12 text-sm"
+          >
+            <Share2 size={16} /> Share Poster
+          </button>
+          <button
+            type="button"
+            onClick={onDone}
+            className={onRepeat || onSaveAsRoutine ? 'btn btn-ghost !min-h-12 text-sm' : 'btn btn-primary !min-h-12 text-sm'}
+          >
+            {doneLabel}
+          </button>
         </div>
       </div>
-      <div className="mx-auto w-full max-w-md">
-        <button type="button" onClick={onDone} className="btn btn-primary w-full !min-h-12">
-          Done
-        </button>
-      </div>
+
+      {showPoster && (
+        <SharePosterModal
+          session={summary}
+          unit={unit}
+          muscles={insights.muscleShare.map((m) => m.label)}
+          insights={insights}
+          onClose={() => setShowPoster(false)}
+        />
+      )}
     </div>
   )
 }
@@ -117,6 +331,9 @@ export function MuscleDistributionSheet({
   onAddExercise: () => void
   onClose: () => void
 }) {
+  useBodyScrollLock()
+  useEscapeKey(onClose)
+  useFocusRestore()
   return (
     <div
       role="dialog"
@@ -164,7 +381,7 @@ export function MuscleDistributionSheet({
             {exerciseCount > 0 && (
               <div className="mt-3 flex items-center gap-4 text-xs text-zinc-400">
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="size-2.5 rounded-full bg-accent" /> Primary
+                  <span className="size-2.5 rounded-full bg-[var(--color-cta-bg)]" /> Primary
                 </span>
                 <span className="inline-flex items-center gap-1.5">
                   <span className="size-2.5 rounded-full bg-info/60" /> Secondary
@@ -189,9 +406,9 @@ export function MuscleDistributionSheet({
           ) : (
             <div className="space-y-3">
               {selectedSlug ? (
-                <div className="flex items-start justify-between gap-3 rounded-2xl border border-accent/40 bg-accent/14 p-3.5">
+                <div className="flex items-start justify-between gap-3 rounded-2xl border border-line bg-raised p-3.5">
                   <div className="min-w-0">
-                    <p className="text-xs font-semibold text-accent">
+                    <p className="text-xs font-semibold text-white">
                       {SLUG_LABEL[selectedSlug] ?? selectedSlug}
                     </p>
                     <p className="mt-0.5 text-xs text-zinc-200">
@@ -226,7 +443,7 @@ export function MuscleDistributionSheet({
                       <div className="flex items-baseline justify-between gap-2 text-xs">
                         <span className="font-semibold text-zinc-100">
                           {item.label}
-                          {overWarn && <span className="ml-1.5 text-[10px] font-semibold text-rose-400">High wk load</span>}
+                          {overWarn && <span className="ml-1.5 text-[11px] font-semibold text-rose-400">High wk load</span>}
                         </span>
                         <span className="text-zinc-400 tabular-nums">
                           {item.primarySets > 0 ? `${item.primarySets} primary` : `${item.secondarySets} secondary`}
@@ -235,7 +452,7 @@ export function MuscleDistributionSheet({
                       </div>
                       <div className="h-2 overflow-hidden rounded-full bg-raised">
                         <div
-                          className={`h-full rounded-full ${overWarn ? 'bg-rose-500' : item.primarySets > 0 ? 'bg-accent' : 'bg-info/60'}`}
+                          className={`h-full rounded-full ${overWarn ? 'bg-rose-500' : item.primarySets > 0 ? 'bg-[var(--color-cta-bg)]' : 'bg-info/60'}`}
                           style={{ width: `${pct}%` }}
                         />
                       </div>
@@ -247,7 +464,7 @@ export function MuscleDistributionSheet({
               <button
                 type="button"
                 onClick={onAddExercise}
-                className="btn btn-ghost mt-2 w-full text-xs text-accent"
+                className="btn btn-ghost mt-2 w-full text-xs text-zinc-100"
               >
                 <Plus size={15} /> Add Exercise
               </button>
@@ -276,15 +493,24 @@ export function WorkoutSettingsSheet({
   onToggleShowRpe: () => void
   onClose: () => void
 }) {
+  useBodyScrollLock()
+  useEscapeKey(onClose)
+  useFocusRestore()
   return (
-    <div className="fixed inset-0 z-60 flex items-end bg-black/75" onClick={onClose}>
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Workout Settings"
+      className="fixed inset-0 z-60 flex items-end bg-black/75"
+      onClick={onClose}
+    >
       <div
         className="sheet-up glass-modal mx-auto w-full max-w-md space-y-4 rounded-t-3xl border-t border-line bg-card p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between">
           <h3 className="text-base font-bold text-white">Workout Settings</h3>
-          <button type="button" onClick={onClose} aria-label="Close settings" className="grid size-9 place-items-center rounded-full text-zinc-400 hover:bg-raised">
+          <button type="button" onClick={onClose} aria-label="Close settings" className="grid size-10 place-items-center rounded-full text-zinc-400 hover:bg-raised">
             <X size={18} />
           </button>
         </div>
@@ -296,7 +522,7 @@ export function WorkoutSettingsSheet({
                 key={u}
                 type="button"
                 onClick={() => onChangeUnit(u)}
-                className={`rounded-lg px-4 py-1.5 text-xs font-semibold ${unit === u ? 'bg-accent text-[#03150e]' : 'text-zinc-400'}`}
+                className={`min-h-9 rounded-lg px-4 py-1.5 text-xs font-semibold ${unit === u ? 'bg-[var(--color-cta-bg)] text-[var(--color-cta-fg)]' : 'text-zinc-400'}`}
               >
                 {u}
               </button>
@@ -305,30 +531,14 @@ export function WorkoutSettingsSheet({
         </div>
         <div className="flex items-center justify-between py-1">
           <span className="text-sm text-zinc-200">Auto-start Rest Timer</span>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={autoRest}
-            onClick={onToggleAutoRest}
-            className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${autoRest ? 'bg-accent' : 'bg-line'}`}
-          >
-            <span className={`inline-block size-4 rounded-full bg-white transition-transform ${autoRest ? 'translate-x-6' : 'translate-x-1'}`} />
-          </button>
+          <ToggleSwitch label="Auto-start rest timer" checked={autoRest} onChange={onToggleAutoRest} />
         </div>
         <div className="flex items-center justify-between py-1">
           <div>
             <p className="text-sm text-zinc-200">Show RPE Column</p>
             <p className="text-[11px] text-zinc-500">Rate effort 5–10 for smarter overload cues</p>
           </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={showRpe}
-            onClick={onToggleShowRpe}
-            className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${showRpe ? 'bg-accent' : 'bg-line'}`}
-          >
-            <span className={`inline-block size-4 rounded-full bg-white transition-transform ${showRpe ? 'translate-x-6' : 'translate-x-1'}`} />
-          </button>
+          <ToggleSwitch label="Show RPE column" checked={showRpe} onChange={onToggleShowRpe} />
         </div>
       </div>
     </div>
@@ -350,6 +560,9 @@ export function SmartSwapSheet({
   onSwap: (alt: ExerciseDef) => void
   onClose: () => void
 }) {
+  useBodyScrollLock()
+  useEscapeKey(onClose)
+  useFocusRestore()
   const candidates = getSmartSubstitutes(targetDef, customExercises, undefined, 12)
   const ranked = workoutScreening
     ? [...candidates].sort((a, b) => {
@@ -408,7 +621,7 @@ export function SmartSwapSheet({
                     </p>
                   )}
                 </div>
-                <span className="shrink-0 text-xs font-semibold text-accent">Swap</span>
+                <span className="shrink-0 text-xs font-semibold text-zinc-200">Swap</span>
               </button>
             )
           })}
@@ -425,8 +638,17 @@ export function ConfirmDiscardDialog({
   onKeep: () => void
   onDiscard: () => void
 }) {
+  useBodyScrollLock()
+  useEscapeKey(onKeep)
+  useFocusRestore()
   return (
-    <div className="fixed inset-0 z-60 grid place-items-center bg-black/75 p-4" onClick={onKeep}>
+    <div
+      role="alertdialog"
+      aria-modal="true"
+      aria-label="Discard workout"
+      className="fixed inset-0 z-[80] grid place-items-center bg-black/75 p-4"
+      onClick={onKeep}
+    >
       <div
         className="glass-modal w-full max-w-xs space-y-4 rounded-2xl border border-line bg-card p-5 text-center"
         onClick={(e) => e.stopPropagation()}

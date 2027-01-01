@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import {
+  AlertTriangle,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -8,6 +9,7 @@ import {
   Cookie,
   Droplet,
   Dumbbell,
+  Flame,
   Footprints,
   Lock,
   Moon,
@@ -47,13 +49,14 @@ import { addDays, dayTitle } from '../lib/date.ts'
 import type { Profile, Targets } from '../lib/goals.ts'
 import { round, displayQty, displayUnit, sum, totals } from '../lib/nutrition.ts'
 import { formatCount } from '../lib/app.ts'
-import { getMealTimeStatus, isMealTimeLockEnabled, MEAL_WINDOWS } from '../lib/mealTime.ts'
+import { alwaysWarnMeal, getMealTimeStatus, isMealTimeLockEnabled, MEAL_WINDOWS } from '../lib/mealTime.ts'
 
-const MEAL_VISUAL: Record<Meal, { Icon: typeof Sunrise; tint: string }> = {
-  breakfast: { Icon: Sunrise, tint: 'bg-amber-500/16 text-amber-300' },
-  lunch: { Icon: Sun, tint: 'bg-emerald-500/16 text-emerald-300' },
-  dinner: { Icon: Moon, tint: 'bg-indigo-500/18 text-indigo-300' },
-  snacks: { Icon: Cookie, tint: 'bg-pink-500/16 text-pink-300' },
+const MEAL_VISUAL: Record<Meal, { Icon: typeof Sunrise }> = {
+  breakfast: { Icon: Sunrise },
+  lunch: { Icon: Sun },
+  dinner: { Icon: Moon },
+  snacks: { Icon: Cookie },
+  late_night: { Icon: Flame },
 }
 
 function Ring({ consumed, target, protein, carbs, fat }: { consumed: number; target: number; protein: number; carbs: number; fat: number }) {
@@ -65,29 +68,23 @@ function Ring({ consumed, target, protein, carbs, fat }: { consumed: number; tar
   return (
     <div className="relative mx-auto size-[14.25rem]">
       <svg viewBox="0 0 200 200" className="size-full -rotate-90" aria-hidden="true">
-        <defs>
-          <linearGradient id="dietroCalGrad" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor="var(--color-accent)" />
-            <stop offset="100%" stopColor="color-mix(in srgb, var(--color-accent) 68%, #38bdf8)" />
-          </linearGradient>
-        </defs>
-        <circle cx="100" cy="100" r={r} fill="none" strokeWidth="9" className="stroke-white/10" />
+        <circle cx="100" cy="100" r={r} fill="none" strokeWidth="8" className="stroke-white/10" />
         {consumed > 0 && (
           <circle
             cx="100"
             cy="100"
             r={r}
             fill="none"
-            strokeWidth="9"
+            strokeWidth="8"
             strokeLinecap="round"
-            stroke={over ? '#c98500' : 'url(#dietroCalGrad)'}
+            stroke={over ? '#c89445' : 'var(--color-cta-bg)'}
             className="transition-[stroke-dashoffset] duration-700 ease-out"
             strokeDasharray={c}
             strokeDashoffset={c * (1 - Math.min(1, consumed / (target || 1)))}
           />
         )}
-        {([[73, protein, '#3987e5'], [63.5, carbs, '#d99100'], [54, fat, '#ec4899']] as const).map(([rad, part, color]) => (
-          <g key={rad} fill="none" strokeWidth="5">
+        {([[73.5, protein, '#6e9ed4'], [64, carbs, '#c89445'], [54.5, fat, '#c46d87']] as const).map(([rad, part, color]) => (
+          <g key={rad} fill="none" strokeWidth="4.5">
             <circle cx="100" cy="100" r={rad} stroke={color} opacity="0.14" />
             {part > 0 && (
               <circle
@@ -110,7 +107,7 @@ function Ring({ consumed, target, protein, carbs, fat }: { consumed: number; tar
           <CountUp value={round(consumed)} />
         </p>
         <p className="mt-1 text-[11px] text-zinc-400">of {formatCount(target)} kcal</p>
-        <p className={`mt-1.5 text-[11px] font-semibold ${over ? 'text-carbs' : 'text-accent'}`}>
+        <p className={`mt-1.5 text-[11px] font-medium ${over ? 'text-carbs' : 'text-zinc-300'}`}>
           {over ? `${formatCount(-left)} kcal over` : `${formatCount(left)} kcal left`}
         </p>
       </div>
@@ -152,6 +149,7 @@ export function Today({ date, today, targets, profile, onDate, onLog, onGuardMea
   const entries = useLiveQuery(() => db.entries.where('date').equals(date).sortBy('createdAt'), [date])
   const water = useLiveQuery(async () => (await db.water.get(date))?.ml ?? 0, [date]) ?? 0
   const daySteps = useLiveQuery(() => db.stepLogs.where('date').equals(date).toArray(), [date]) ?? []
+  const dayActivities = useLiveQuery(() => db.activities.where('date').equals(date).toArray(), [date]) ?? []
   const goal = useLiveQuery(() => db.dayGoals.get(date), [date])
   const before = useLiveQuery(() => db.entries.where('date').equals(addDays(date, -1)).sortBy('createdAt'), [date])
   const recentWorkouts = useLiveQuery(() => db.workoutSessions.orderBy('startedAt').reverse().limit(12).toArray(), [])
@@ -178,9 +176,21 @@ export function Today({ date, today, targets, profile, onDate, onLog, onGuardMea
   const stepGoal = getStepGoal()
   const strideCm = effectiveStrideCm(profile.heightCm, profile.sex)
   const distUnit = getDistanceUnit()
-  const stepsToday = daySteps.filter((s) => s.date === date).reduce((acc, s) => acc + s.steps, 0)
-  const distanceKm = daySteps.filter((s) => s.date === date).reduce((acc, s) => acc + (s.distanceKm ?? stepsToKm(s.steps, strideCm)), 0)
-  const activeBurn = daySteps.filter((s) => s.date === date).reduce((acc, s) => acc + (s.calories ?? estimateStepCalories(s.steps, profile.weightKg, strideCm)), 0)
+  const matchingSteps = daySteps.filter((s) => s.date === date)
+  const matchingActs = dayActivities.filter((a) => a.date === date)
+  const stepsToday = matchingSteps.reduce((acc, s) => acc + s.steps, 0)
+  const extraActDist = matchingActs.filter((a) => a.steps === 0 && a.distanceKm > 0).reduce((acc, a) => acc + a.distanceKm, 0)
+  const distanceKm = matchingSteps.reduce((acc, s) => acc + (s.distanceKm ?? stepsToKm(s.steps, strideCm)), 0) + extraActDist
+  const stepBurn = matchingSteps.reduce((acc, s) => acc + (s.calories ?? estimateStepCalories(s.steps, profile.weightKg, strideCm)), 0)
+  const nonStepBurn = matchingActs.filter((a) => a.steps === 0).reduce((acc, a) => acc + a.activeCalories, 0)
+  const unmatchedStepActBurn = matchingActs
+    .filter((a) => a.steps > 0 && a.activeCalories > 0 && !matchingSteps.some((s) => s.note === a.title && Math.abs(s.createdAt - a.endedAt) < 10_000))
+    .reduce((acc, a) => acc + a.activeCalories, 0)
+  const activeBurn = Math.round(stepBurn + nonStepBurn + unmatchedStepActBurn)
+  const moveMinToday = Math.round(
+    matchingActs.reduce((acc, a) => acc + (a.durationSec < 30 ? 0 : Math.min(a.moveMinutes, Math.round(a.durationSec / 60))), 0) +
+      (matchingActs.some((a) => a.steps > 0) ? 0 : estimateActiveMinutes(stepsToday)),
+  )
   const burnEnabled = isStepBurnEnabled()
   const workoutBurnEnabled = isWorkoutBurnEnabled()
   const recovery = summarizeDayTraining(recentWorkouts ?? [], date)
@@ -212,17 +222,17 @@ export function Today({ date, today, targets, profile, onDate, onLog, onGuardMea
       <section className="card hero-card space-y-3" aria-label="Daily summary">
         <Ring consumed={total.calories} target={calorieTarget} protein={total.proteinG / (targets.proteinG || 1)} carbs={total.carbsG / (targets.carbsG || 1)} fat={total.fatG / (targets.fatG || 1)} />
         <div className="grid grid-cols-3 gap-3 border-t border-line pt-3">
-          <Bar label="Protein" value={total.proteinG} target={targets.proteinG} color="#3987e5" />
-          <Bar label="Carbs" value={total.carbsG} target={targets.carbsG} color="#d99100" />
-          <Bar label="Fat" value={total.fatG} target={targets.fatG} color="#ec4899" />
+          <Bar label="Protein" value={total.proteinG} target={targets.proteinG} color="#6e9ed4" />
+          <Bar label="Carbs" value={total.carbsG} target={targets.carbsG} color="#c89445" />
+          <Bar label="Fat" value={total.fatG} target={targets.fatG} color="#c46d87" />
         </div>
         <div className="flex items-center gap-3 px-1 text-[11px] text-zinc-400 tabular-nums">
           <span className="shrink-0">Fiber {round(total.fiberG)} / {fiberGoal()} g</span>
-          <div className="h-1 flex-1 overflow-hidden rounded-full bg-black/35">
-            <div className="h-full rounded-full bg-accent transition-[width] duration-500" style={{ width: `${Math.min(100, (total.fiberG / (fiberGoal() || 1)) * 100)}%` }} />
+          <div className="h-1 flex-1 overflow-hidden rounded-full bg-raised">
+            <div className="h-full rounded-full bg-zinc-300 transition-[width] duration-500" style={{ width: `${Math.min(100, (total.fiberG / (fiberGoal() || 1)) * 100)}%` }} />
           </div>
           {burnEnabled && activeBurn > 0 && (
-            <span className="shrink-0 font-semibold text-accent">+{activeBurn} kcal walk</span>
+            <span className="shrink-0 font-medium text-zinc-300">+{activeBurn} kcal walk</span>
           )}
         </div>
         {entries && <DayScore total={total} kcalGoal={calorieTarget} proteinGoal={targets.proteinG} water={water} waterGoal={targets.waterMl} />}
@@ -255,7 +265,7 @@ export function Today({ date, today, targets, profile, onDate, onLog, onGuardMea
             }
           }}
         >
-          <span className="flex items-center gap-2"><RotateCcw size={15} className="text-accent" /> Repeat yesterday’s full day</span>
+          <span className="flex items-center gap-2"><RotateCcw size={15} className="text-zinc-300" /> Repeat yesterday’s full day</span>
           <span className="text-xs text-zinc-400 tabular-nums">{round(sum(prevDayItems.map(totals)).calories)} kcal</span>
         </button>
       )}
@@ -264,9 +274,9 @@ export function Today({ date, today, targets, profile, onDate, onLog, onGuardMea
         <button
           type="button"
           onClick={() => setShowDietScreening(true)}
-          className="flex w-full items-center gap-2.5 rounded-2xl border border-line bg-card/60 px-3.5 py-2.5 text-left transition-colors hover:border-accent/40"
+          className="flex w-full items-center gap-2.5 rounded-2xl border border-line bg-card/60 px-3.5 py-2.5 text-left transition-colors hover:border-zinc-500"
         >
-          <ShieldCheck size={15} className="shrink-0 text-accent" />
+          <ShieldCheck size={15} className="shrink-0 text-zinc-300" />
           <span className="min-w-0 flex-1 truncate text-xs text-zinc-300">Add allergies or health conditions (lactose, cholesterol…)</span>
           <ChevronRight size={15} className="shrink-0 text-zinc-500" />
         </button>
@@ -276,8 +286,8 @@ export function Today({ date, today, targets, profile, onDate, onLog, onGuardMea
       <div className="grid grid-cols-2 gap-2.5">
         <section className="card flex flex-col justify-between gap-2 !p-3" aria-label="Water">
           <div className="flex items-start gap-2">
-            <span className="grid size-8 shrink-0 place-items-center rounded-xl bg-info/16 text-info">
-              <Droplet size={16} />
+            <span className="grid size-8 shrink-0 place-items-center rounded-xl border border-line bg-raised text-zinc-300">
+              <Droplet size={15} />
             </span>
             <div className="min-w-0 flex-1">
               <button type="button" className="min-h-6 text-left text-sm font-bold leading-tight text-white tabular-nums active:opacity-80" onClick={() => setExact(exact === null ? String(water) : null)}>
@@ -285,13 +295,13 @@ export function Today({ date, today, targets, profile, onDate, onLog, onGuardMea
               </button>
             </div>
             {water >= targets.waterMl && (
-              <span className="grid size-5 shrink-0 place-items-center rounded-full bg-info/20 text-info" aria-label="Goal reached">
+              <span className="grid size-5 shrink-0 place-items-center rounded-full bg-raised text-white" aria-label="Goal reached">
                 <Check size={12} strokeWidth={3} />
               </span>
             )}
           </div>
-          <div className="h-1.5 overflow-hidden rounded-full bg-black/35">
-            <div className="h-full rounded-full bg-gradient-to-r from-sky-500 to-info transition-[width] duration-300" style={{ width: `${Math.min(100, (water / (targets.waterMl || 1)) * 100)}%` }} />
+          <div className="h-1.5 overflow-hidden rounded-full bg-raised">
+            <div className="h-full rounded-full bg-info transition-[width] duration-300" style={{ width: `${Math.min(100, (water / (targets.waterMl || 1)) * 100)}%` }} />
           </div>
           <div className="flex gap-1.5">
             <button type="button" className="btn btn-ghost !min-h-9 !w-10 !px-0 text-xs" aria-label={`Remove ${cup} ml`} disabled={!water} onClick={() => void addWater(date, -cup)}>−{cup}</button>
@@ -301,8 +311,8 @@ export function Today({ date, today, targets, profile, onDate, onLog, onGuardMea
 
         <section className="card flex flex-col justify-between gap-2 !p-3" aria-label="Steps and activity">
           <div className="flex items-start gap-2">
-            <span className="grid size-8 shrink-0 place-items-center rounded-xl bg-accent/14 text-accent">
-              <Footprints size={16} />
+            <span className="grid size-8 shrink-0 place-items-center rounded-xl border border-line bg-raised text-zinc-300">
+              <Footprints size={15} />
             </span>
             <div className="min-w-0 flex-1">
               <button type="button" className="min-h-6 text-left text-sm font-bold leading-tight text-white tabular-nums active:opacity-80" onClick={() => onActivity('steps')}>
@@ -310,12 +320,12 @@ export function Today({ date, today, targets, profile, onDate, onLog, onGuardMea
               </button>
             </div>
           </div>
-          <div className="h-1.5 overflow-hidden rounded-full bg-black/35" role="progressbar" aria-label="Daily step goal" aria-valuemin={0} aria-valuemax={stepGoal} aria-valuenow={Math.min(stepGoal, stepsToday)}>
-            <div className="h-full rounded-full bg-accent transition-[width] duration-300" style={{ width: `${Math.min(100, (stepsToday / (stepGoal || 1)) * 100)}%` }} />
+          <div className="h-1.5 overflow-hidden rounded-full bg-raised" role="progressbar" aria-label="Daily step goal" aria-valuemin={0} aria-valuemax={stepGoal} aria-valuenow={Math.min(stepGoal, stepsToday)}>
+            <div className="h-full rounded-full bg-[var(--color-cta-bg)] transition-[width] duration-300" style={{ width: `${Math.min(100, (stepsToday / (stepGoal || 1)) * 100)}%` }} />
           </div>
           <div className="flex items-center justify-between gap-1 text-[11px] text-zinc-400 tabular-nums">
-            <span className="truncate">{formatDistance(distanceKm, distUnit)} · {estimateActiveMinutes(stepsToday)}m · {activeBurn} kcal</span>
-            <button type="button" className="icon-spring shrink-0 font-semibold text-accent hover:underline" onClick={() => onActivity('walk')}>
+            <span className="truncate">{formatDistance(distanceKm, distUnit)} · {moveMinToday}m · {activeBurn} kcal</span>
+            <button type="button" className="icon-spring shrink-0 font-semibold text-zinc-200 hover:underline" onClick={() => onActivity('walk')}>
               Walk
             </button>
           </div>
@@ -338,10 +348,10 @@ export function Today({ date, today, targets, profile, onDate, onLog, onGuardMea
           <h2 className="text-sm font-bold text-zinc-200">Meals</h2>
           <button
             type="button"
-            className="icon-spring flex min-h-8 items-center gap-1.5 px-1 text-xs font-medium text-zinc-400 hover:text-accent"
+            className="icon-spring flex min-h-8 items-center gap-1.5 px-1 text-xs font-medium text-zinc-400 hover:text-white"
             onClick={() => setShowGrocery(true)}
           >
-            <ShoppingBasket size={14} className="text-accent" />
+            <ShoppingBasket size={14} className="text-zinc-300" />
             Grocery list
           </button>
         </div>
@@ -352,13 +362,17 @@ export function Today({ date, today, targets, profile, onDate, onLog, onGuardMea
             const mealTotals = sum(items.map(totals))
             const name = mealName(meal)
             const isClosed = closed.includes(meal)
-            const { Icon: MealIcon, tint } = MEAL_VISUAL[meal]
+            const { Icon: MealIcon } = MEAL_VISUAL[meal]
             const lockEnabled = isMealTimeLockEnabled()
             const timeStatus = getMealTimeStatus(meal, date, today, new Date(nowTs))
-            const isLocked = lockEnabled && (timeStatus === 'passed' || timeStatus === 'early')
+            const isWarnMeal = alwaysWarnMeal(meal, date, today)
+            const isLocked = !isWarnMeal && lockEnabled && (timeStatus === 'passed' || timeStatus === 'early')
             const win = MEAL_WINDOWS[meal]
-            const windowHint =
-              timeStatus === 'open'
+            const windowHint = isWarnMeal
+              ? timeStatus === 'open'
+                ? `${win.shortLabel} · Open · Coach check`
+                : `${win.shortLabel} · Coach check`
+              : timeStatus === 'open'
                 ? `${win.shortLabel} · Open now`
                 : timeStatus === 'passed'
                   ? `${win.shortLabel} · Closed`
@@ -368,16 +382,26 @@ export function Today({ date, today, targets, profile, onDate, onLog, onGuardMea
             return (
               <div key={meal} className="px-3.5 py-2" aria-label={name}>
                 <div className="flex items-center gap-2.5">
-                  <span className={`grid size-8 shrink-0 place-items-center rounded-xl ${tint}`} aria-hidden="true">
-                    <MealIcon size={16} />
+                  <span
+                    className={`grid size-8 shrink-0 place-items-center rounded-xl border ${
+                      isWarnMeal
+                        ? 'border-amber-500/30 bg-amber-500/10 text-amber-300'
+                        : 'border-line bg-raised text-zinc-300'
+                    }`}
+                    aria-hidden="true"
+                  >
+                    <MealIcon size={15} strokeWidth={1.8} />
                   </span>
                   <h2 className="min-w-0 flex-1 font-bold">
                     <button type="button" className="flex min-h-11 w-full flex-col justify-center text-left" aria-expanded={!isClosed}
                       onClick={() => setClosed((c) => (c.includes(meal) ? c.filter((m) => m !== meal) : [...c, meal]))}>
                       <span className="flex items-center gap-1.5 text-sm font-semibold text-white">
                         <span>{name}</span>
+                        {isWarnMeal && (
+                          <AlertTriangle size={11} className="shrink-0 text-amber-400" aria-label="Coach warning always enabled" />
+                        )}
                         {isLocked && (
-                          <Lock size={11} className="shrink-0 text-amber-400/90" aria-label="Time locked" />
+                          <Lock size={11} className="shrink-0 text-amber-400/85" aria-label="Time locked" />
                         )}
                         {items.length > 0 && (
                           <ChevronDown size={13} className={`text-zinc-400 transition-transform duration-200 ${isClosed ? '-rotate-90' : ''}`} />
@@ -390,8 +414,8 @@ export function Today({ date, today, targets, profile, onDate, onLog, onGuardMea
                           <span>F {round(mealTotals.fatG)}g</span>
                         </span>
                       ) : (
-                        <span className={`text-[11px] font-normal tabular-nums ${timeStatus === 'open' ? 'text-accent/90' : 'text-zinc-500'}`}>
-                          {lockEnabled ? windowHint : 'Tap + to log'}
+                        <span className={`text-[11px] font-normal tabular-nums ${isWarnMeal ? 'text-amber-300/80' : timeStatus === 'open' ? 'text-zinc-300' : 'text-zinc-500'}`}>
+                          {lockEnabled || isWarnMeal ? windowHint : 'Tap + to log'}
                         </span>
                       )}
                     </button>
@@ -399,17 +423,17 @@ export function Today({ date, today, targets, profile, onDate, onLog, onGuardMea
                   <span className="text-sm font-medium text-zinc-300 tabular-nums">{round(mealTotals.calories)}</span>
                   <button
                     type="button"
-                    className={`icon-btn -mr-2 ${isLocked ? '!text-amber-400/90' : '!text-accent hover:rotate-90'}`}
-                    aria-label={isLocked ? `${name} is time locked — tap to check in` : `Add to ${name}`}
+                    className={`icon-btn -mr-2 ${isWarnMeal || isLocked ? '!text-amber-400/90' : '!text-zinc-200 hover:!text-white'}`}
+                    aria-label={isWarnMeal ? `${name} — coach check-in required` : isLocked ? `${name} is time locked — tap to check in` : `Add to ${name}`}
                     onClick={() => onLog(meal)}
                   >
-                    {isLocked ? <Lock size={16} /> : <Plus size={19} />}
+                    {isWarnMeal ? <AlertTriangle size={15} /> : isLocked ? <Lock size={15} /> : <Plus size={19} />}
                   </button>
                 </div>
                 {entries && items.length === 0 && (() => {
                   const prev = (before ?? []).filter((e) => e.meal === meal && e.date === addDays(date, -1))
                   return prev.length > 0 && (
-                    <button type="button" className="mb-1 ml-10.5 text-xs font-medium text-accent hover:underline"
+                    <button type="button" className="mb-1 ml-10.5 text-xs font-medium text-zinc-300 hover:underline"
                       onClick={() => {
                         onGuardMeal(meal, () => {
                           const clean = prev.map(({ id, date: _d, meal: _m, createdAt, ...p }) => p)

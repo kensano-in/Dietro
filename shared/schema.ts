@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { PROVIDER_IDS } from './providers.ts'
 
-export const MEALS = ['breakfast', 'lunch', 'dinner', 'snacks'] as const
+export const MEALS = ['breakfast', 'lunch', 'dinner', 'snacks', 'late_night'] as const
 export type Meal = (typeof MEALS)[number]
 
 /** Models sometimes send "12" for 12. Accept numeric strings, but never turn null/"" into 0. */

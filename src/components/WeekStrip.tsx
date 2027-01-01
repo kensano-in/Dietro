@@ -21,17 +21,17 @@ export function WeekStrip({ date, today, onDay }: { date: string; today: string;
             onClick={() => onDay(d)}
             className={`icon-spring relative flex flex-col items-center rounded-2xl border py-1.5 text-xs transition-colors duration-150 ${
               selected
-                ? 'border-accent/55 bg-accent/10'
+                ? 'border-[var(--color-cta-bg)]/55 bg-white/8'
                 : 'border-transparent hover:bg-white/5'
             }`}
           >
-            <span className={`text-[10px] font-medium ${selected ? 'text-accent' : 'text-zinc-500'}`}>
+            <span className={`text-[11px] font-medium ${selected ? 'text-white' : 'text-zinc-500'}`}>
               {parseKey(d).toLocaleDateString('en-GB', { weekday: 'narrow' })}
             </span>
             <span
               className={`mt-1 grid size-8 place-content-center rounded-xl text-[13px] font-semibold tabular-nums transition-colors duration-150 ${
                 hasLog
-                  ? 'bg-accent text-[#03150e] font-bold'
+                  ? 'bg-[var(--color-cta-bg)] text-[var(--color-cta-fg)] font-bold'
                   : selected
                     ? 'bg-raised text-white'
                     : 'text-zinc-400'
@@ -41,7 +41,7 @@ export function WeekStrip({ date, today, onDay }: { date: string; today: string;
             </span>
             <span
               aria-hidden="true"
-              className={`mt-1 h-1 w-1 rounded-full transition-opacity ${isToday ? 'bg-accent opacity-100' : 'opacity-0'}`}
+              className={`mt-1 h-1 w-1 rounded-full transition-opacity ${isToday ? 'bg-[var(--color-cta-bg)] opacity-100' : 'opacity-0'}`}
             />
           </button>
         )

@@ -4,6 +4,7 @@ import { Plus, Ruler, Trash2, TrendingDown, TrendingUp, X } from 'lucide-react'
 import { db, uid, type BodyMeasurement } from '../lib/db.ts'
 import { dateKey } from '../lib/date.ts'
 import type { MeasureUnitPref, WeightUnitPref } from '../lib/workoutData.ts'
+import { useBodyScrollLock, useEscapeKey, useFocusRestore } from './ui.tsx'
 
 type NumericMeasureKey = Exclude<keyof BodyMeasurement, 'id' | 'date' | 'createdAt' | 'notes'>
 type RangeKey = '1M' | '3M' | '6M' | '1Y' | 'All'
@@ -76,6 +77,13 @@ export function BodyMeasurementsSheet({
   const [draftDate, setDraftDate] = useState(dateKey)
   const [draftValues, setDraftValues] = useState<Partial<Record<NumericMeasureKey, string>>>({})
   const [draftNotes, setDraftNotes] = useState('')
+  const [undoRow, setUndoRow] = useState<BodyMeasurement | null>(null)
+  useBodyScrollLock()
+  useFocusRestore()
+  useEscapeKey(() => {
+    if (logging) setLogging(false)
+    else onClose()
+  })
 
   const selectedMeta = MEASURE_FIELDS.find((f) => f.key === selectedKey) ?? MEASURE_FIELDS[0]!
 
@@ -140,11 +148,11 @@ export function BodyMeasurementsSheet({
   }
 
   return (
-    <div role="dialog" aria-modal="true" aria-label="Body measurements" className="fixed inset-0 z-[65] flex flex-col bg-black text-white">
+    <div role="dialog" aria-modal="true" aria-label="Body measurements" className="fixed inset-0 z-[65] flex flex-col bg-[var(--color-canvas)] text-white">
       <header className="mx-auto w-full max-w-md border-b border-line px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3">
         <div className="flex min-h-10 items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Ruler size={18} className="text-accent" />
+            <Ruler size={18} className="text-zinc-200" />
             <h2 className="text-lg font-bold">Measurements</h2>
           </div>
           <div className="flex items-center gap-2">
@@ -154,7 +162,7 @@ export function BodyMeasurementsSheet({
                   key={u}
                   type="button"
                   onClick={() => setMUnit(u)}
-                  className={`rounded-md px-2.5 py-1 ${mUnit === u ? 'bg-accent text-[#03150e]' : 'text-zinc-400'}`}
+                  className={`rounded-md px-2.5 py-1 ${mUnit === u ? 'bg-[var(--color-cta-bg)] text-[var(--color-cta-fg)]' : 'text-zinc-400'}`}
                 >
                   {u}
                 </button>
@@ -184,13 +192,13 @@ export function BodyMeasurementsSheet({
                   : '—'}
               </p>
             </div>
-            <div className="flex gap-1 rounded-lg bg-card p-0.5 text-[10px] font-semibold">
+            <div className="flex gap-1 rounded-lg bg-card p-0.5 text-[11px] font-semibold">
               {(['1M', '3M', '6M', '1Y', 'All'] as const).map((r) => (
                 <button
                   key={r}
                   type="button"
                   onClick={() => setRange(r)}
-                  className={`rounded-md px-2 py-1 ${range === r ? 'bg-accent text-[#03150e]' : 'text-zinc-400'}`}
+                  className={`rounded-md px-2 py-1 ${range === r ? 'bg-[var(--color-cta-bg)] text-[var(--color-cta-fg)]' : 'text-zinc-400'}`}
                 >
                   {r}
                 </button>
@@ -255,7 +263,7 @@ export function BodyMeasurementsSheet({
                   onClick={() => setSelectedKey(field.key)}
                   className={`rounded-2xl border p-3.5 text-left transition-colors ${
                     active
-                      ? 'border-accent bg-accent/15'
+                      ? 'border-[var(--color-cta-bg)] bg-white/10'
                       : 'border-line bg-card hover:border-zinc-700'
                   }`}
                 >
@@ -266,7 +274,7 @@ export function BodyMeasurementsSheet({
                   {info?.delta !== null && info?.delta !== undefined && (
                     <p
                       className={`mt-0.5 inline-flex items-center gap-0.5 text-[11px] font-semibold tabular-nums ${
-                        info.delta === 0 ? 'text-zinc-500' : info.delta > 0 ? 'text-emerald-400' : 'text-accent'
+                        info.delta === 0 ? 'text-zinc-500' : info.delta > 0 ? 'text-white' : 'text-zinc-300'
                       }`}
                     >
                       {info.delta > 0 ? <TrendingUp size={11} /> : info.delta < 0 ? <TrendingDown size={11} /> : null}
@@ -302,24 +310,47 @@ export function BodyMeasurementsSheet({
                   <button
                     type="button"
                     aria-label={`Delete entry from ${row.date}`}
-                    onClick={() => void db.bodyMeasurements.delete(row.id)}
-                    className="grid size-8 shrink-0 place-items-center rounded-lg text-zinc-500 hover:bg-zinc-800 hover:text-rose-400"
+                    onClick={() => {
+                      setUndoRow(row)
+                      void db.bodyMeasurements.delete(row.id)
+                    }}
+                    className="grid size-9 shrink-0 place-items-center rounded-lg text-zinc-500 hover:bg-zinc-800 hover:text-rose-400"
                   >
                     <Trash2 size={15} />
                   </button>
                 </div>
               ))}
             </div>
+            {undoRow && (
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-line bg-raised px-3.5 py-2.5 text-xs text-zinc-200">
+                <span>Removed {undoRow.date} entry</span>
+                <div className="flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    className="font-bold text-white underline underline-offset-2"
+                    onClick={() => {
+                      void db.bodyMeasurements.put(undoRow)
+                      setUndoRow(null)
+                    }}
+                  >
+                    Undo
+                  </button>
+                  <button type="button" aria-label="Dismiss" className="text-zinc-500 hover:text-zinc-300" onClick={() => setUndoRow(null)}>
+                    <X size={14} />
+                  </button>
+                </div>
+              </div>
+            )}
           </section>
         )}
       </div>
 
       {/* Sticky Log Entry CTA */}
-      <div className="fixed inset-x-0 bottom-0 z-10 mx-auto max-w-md bg-gradient-to-t from-black via-black to-transparent px-4 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+      <div className="fixed inset-x-0 bottom-0 z-10 mx-auto max-w-md bg-gradient-to-t from-[var(--color-canvas)] via-[var(--color-canvas)] to-transparent px-4 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
         <button
           type="button"
           onClick={() => setLogging(true)}
-          className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-accent text-sm font-semibold text-[#03150e]"
+          className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[var(--color-cta-bg)] text-sm font-semibold text-[var(--color-cta-fg)]"
         >
           <Plus size={18} /> Log Measurements
         </button>
@@ -327,7 +358,7 @@ export function BodyMeasurementsSheet({
 
       {/* Log Measurement Modal */}
       {logging && (
-        <div className="fixed inset-0 z-[75] flex items-end bg-black/75" onClick={() => setLogging(false)}>
+        <div role="dialog" aria-modal="true" aria-label="Log body measurements" className="fixed inset-0 z-[75] flex items-end bg-black/75" onClick={() => setLogging(false)}>
           <form
             onSubmit={(e) => void saveEntry(e)}
             onClick={(e) => e.stopPropagation()}
@@ -374,7 +405,7 @@ export function BodyMeasurementsSheet({
               </label>
             </div>
             <div className="shrink-0 border-t border-line px-5 pt-3">
-              <button type="submit" className="min-h-12 w-full rounded-xl bg-accent text-sm font-semibold text-[#03150e]">
+              <button type="submit" className="min-h-12 w-full rounded-xl bg-[var(--color-cta-bg)] text-sm font-semibold text-[var(--color-cta-fg)]">
                 Save Measurements
               </button>
             </div>

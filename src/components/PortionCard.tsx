@@ -5,7 +5,7 @@ import { applyPer100 } from '../lib/barcode.ts'
 import { BarcodeScannerModal } from './BarcodeScannerModal.tsx'
 import { NumberInput } from './ui.tsx'
 
-const TONE = { high: 'text-accent', medium: 'text-info', estimated: 'text-carbs' } as const
+const TONE = { high: 'text-zinc-200', medium: 'text-info', estimated: 'text-carbs' } as const
 
 type V = [label: string, kcal: number, p: number, c: number, f: number]
 // Typical values: per 100 ml/g for milk and curd, per piece for roti.
@@ -52,7 +52,7 @@ export function PortionCard({ portion, onChange, onRemove, onSaveFood, saved }: 
         <button type="button" className="icon-btn -mt-1" aria-label={`Scan barcode for ${portion.name}`} onClick={() => setScanning(true)}><ScanBarcode size={18} /></button>
         {onSaveFood && (
           <button type="button" className="icon-btn -mt-1" aria-label={`Save ${portion.name} to frequent foods`} onClick={onSaveFood}>
-            <Bookmark size={18} className={saved ? 'fill-accent text-accent' : ''} />
+            <Bookmark size={18} className={saved ? 'fill-[var(--color-cta-bg)] text-white' : ''} />
           </button>
         )}
         {onRemove && (
@@ -76,7 +76,7 @@ export function PortionCard({ portion, onChange, onRemove, onSaveFood, saved }: 
       </div>
 
       <dl className="mt-3 grid grid-cols-4 gap-1 text-center tabular-nums">
-        {([['kcal', round(m.calories), 'bg-accent'], ['protein', `${round(m.proteinG, 1)}g`, 'bg-protein'],
+        {([['kcal', round(m.calories), 'bg-[var(--color-cta-bg)]'], ['protein', `${round(m.proteinG, 1)}g`, 'bg-protein'],
           ['carbs', `${round(m.carbsG, 1)}g`, 'bg-carbs'], ['fat', `${round(m.fatG, 1)}g`, 'bg-fat']] as const).map(([k, v, dot]) => (
           <div key={k} className="flex flex-col-reverse">
             <dt className="text-[11px] text-zinc-500"><span className={`mr-1 inline-block size-1.5 rounded-full align-middle ${dot}`} />{k}</dt>

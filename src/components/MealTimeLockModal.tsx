@@ -1,13 +1,14 @@
-import { ArrowRight, CheckCircle2, Clock, Cookie, Heart, Lock, Moon, Sun, Sunrise, X } from 'lucide-react'
+import { AlertTriangle, ArrowRight, CheckCircle2, Clock, Cookie, Flame, Heart, Lock, Moon, Sun, Sunrise, X } from 'lucide-react'
 import type { Meal } from '../../shared/schema.ts'
 import type { MealTimePrompt } from '../lib/mealTime.ts'
-import { useBodyScrollLock, useEscapeKey } from './ui.tsx'
+import { useBodyScrollLock, useEscapeKey, useFocusRestore } from './ui.tsx'
 
 const MEAL_ICON: Record<Meal, { Icon: typeof Sunrise; tint: string }> = {
-  breakfast: { Icon: Sunrise, tint: 'bg-amber-500/18 text-amber-300' },
-  lunch: { Icon: Sun, tint: 'bg-emerald-500/18 text-emerald-300' },
-  dinner: { Icon: Moon, tint: 'bg-indigo-500/18 text-indigo-300' },
-  snacks: { Icon: Cookie, tint: 'bg-pink-500/18 text-pink-300' },
+  breakfast: { Icon: Sunrise, tint: 'bg-amber-500/15 text-amber-300' },
+  lunch: { Icon: Sun, tint: 'bg-raised text-zinc-200' },
+  dinner: { Icon: Moon, tint: 'bg-raised text-zinc-200' },
+  snacks: { Icon: Cookie, tint: 'bg-raised text-zinc-200' },
+  late_night: { Icon: Flame, tint: 'bg-amber-500/15 text-amber-300' },
 }
 
 export function MealTimeLockModal({
@@ -22,9 +23,11 @@ export function MealTimeLockModal({
   onClose: () => void
 }) {
   useBodyScrollLock()
+  useFocusRestore()
   useEscapeKey(onClose)
 
   const { Icon: MealIcon, tint } = MEAL_ICON[prompt.meal]
+  const isWarning = Boolean(prompt.isWarning)
 
   return (
     <div
@@ -35,7 +38,9 @@ export function MealTimeLockModal({
       onClick={onClose}
     >
       <div
-        className="sheet-up opaque-sheet relative w-full max-w-sm rounded-3xl border border-line p-5 text-white"
+        className={`sheet-up opaque-sheet relative w-full max-w-sm rounded-3xl border p-5 text-white ${
+          isWarning ? 'border-amber-500/40' : 'border-line'
+        }`}
         onClick={(e) => e.stopPropagation()}
       >
         <button
@@ -56,7 +61,7 @@ export function MealTimeLockModal({
               aria-hidden="true"
               className="absolute -right-1 -bottom-1 grid size-5 place-items-center rounded-full border border-line bg-card text-amber-400"
             >
-              <Lock size={10} strokeWidth={2.5} />
+              {isWarning ? <AlertTriangle size={10} strokeWidth={2.5} /> : <Lock size={10} strokeWidth={2.5} />}
             </span>
           </span>
           <div className="min-w-0">
@@ -75,9 +80,19 @@ export function MealTimeLockModal({
           <p className="text-zinc-300">{prompt.question}</p>
         </div>
 
-        <div className="mt-4 flex items-start gap-2.5 rounded-2xl border border-accent/25 bg-accent/10 px-3.5 py-2.5">
-          <Heart size={15} className="mt-0.5 shrink-0 text-accent" />
-          <p className="text-xs leading-relaxed text-zinc-200">{prompt.healthTip}</p>
+        <div
+          className={`mt-4 flex items-start gap-2.5 rounded-2xl border px-3.5 py-2.5 ${
+            isWarning ? 'border-amber-500/30 bg-amber-500/10' : 'border-line bg-raised'
+          }`}
+        >
+          {isWarning ? (
+            <AlertTriangle size={15} className="mt-0.5 shrink-0 text-amber-300" />
+          ) : (
+            <Heart size={15} className="mt-0.5 shrink-0 text-zinc-200" />
+          )}
+          <p className={`text-xs leading-relaxed ${isWarning ? 'text-amber-100' : 'text-zinc-200'}`}>
+            {prompt.healthTip}
+          </p>
         </div>
 
         <div className="mt-5 space-y-2">
@@ -98,7 +113,7 @@ export function MealTimeLockModal({
             className="btn btn-ghost w-full !min-h-11 text-xs"
             onClick={onAllowOnce}
           >
-            <CheckCircle2 size={15} className="shrink-0 text-accent" />
+            <CheckCircle2 size={15} className="shrink-0 text-zinc-200" />
             <span>{prompt.yesLabel}</span>
           </button>
         </div>

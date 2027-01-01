@@ -32,10 +32,14 @@ export type Targets = z.infer<typeof TargetsSchema>
 
 export const bmi = (p: Pick<Profile, 'weightKg' | 'heightCm'>) => p.weightKg / (p.heightCm / 100) ** 2
 
+/** Mifflin–St Jeor resting metabolic rate (kcal / 24 h). */
+export function bmr(p: Pick<Profile, 'weightKg' | 'heightCm' | 'age' | 'sex'>): number {
+  return 10 * p.weightKg + 6.25 * p.heightCm - 5 * p.age + (p.sex === 'male' ? 5 : -161)
+}
+
 /** Mifflin–St Jeor resting energy × activity factor. */
 export function tdee(p: Profile): number {
-  const bmr = 10 * p.weightKg + 6.25 * p.heightCm - 5 * p.age + (p.sex === 'male' ? 5 : -161)
-  return Math.round(bmr * ACTIVITY.find((a) => a.id === p.activity)!.factor)
+  return Math.round(bmr(p) * ACTIVITY.find((a) => a.id === p.activity)!.factor)
 }
 
 export function computeTargets(p: Profile): Targets {

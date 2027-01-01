@@ -37,7 +37,7 @@ export function Usual({ date }: { date: string }) {
       <h2 className="text-xs font-medium text-zinc-400">Your usual {mealName(meal).toLowerCase()}</h2>
       <div className="flex gap-1.5 overflow-x-auto pb-0.5">
         {picks.map((p) => (
-          <button key={p.name} type="button" className="icon-spring shrink-0 rounded-full border border-line bg-card px-3 py-1.5 text-xs font-medium text-zinc-200 hover:border-accent/45"
+          <button key={p.name} type="button" className="icon-spring shrink-0 rounded-full border border-line bg-card px-3 py-1.5 text-xs font-medium text-zinc-200 hover:border-zinc-500"
             onClick={(e) => { e.currentTarget.disabled = true; navigator.vibrate?.(10); recordFoodPick(p, meal); void addEntries(date, meal, [p]) }}>
             + {p.name} · <span className="text-zinc-400 tabular-nums">{round(totals(p).calories)}</span>
           </button>
@@ -63,7 +63,7 @@ export function DayScore({ total, kcalGoal, proteinGoal, water, waterGoal }: {
         <span className="font-medium text-zinc-200">Day score</span>
         <span className="truncate">Cal {calPts} · Pro {proPts} · Water {watPts}</span>
       </div>
-      <p className="shrink-0 font-bold text-accent">
+      <p className="shrink-0 font-bold text-white">
         <CountUp value={score} />
         <span className="font-normal text-zinc-500">/100</span>
       </p>

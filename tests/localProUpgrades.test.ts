@@ -282,4 +282,48 @@ describe('smart Indian grocery list', () => {
     expect(text).toContain('• Green Tea')
     expect(text).not.toContain('Amul Toned Milk') // checked items excluded
   })
+
+  it('includes a complete 20-category Indian branded grocery catalog with zero beef or pork', async () => {
+    const { addCatalogItems, GROCERY_AISLES } = await import('../src/lib/groceryList.ts')
+    const { getEssentialIndianGroceries, INDIAN_GROCERY_CATALOG } = await import('../src/lib/indianGroceryCatalog.ts')
+
+    expect(GROCERY_AISLES.length).toBe(20)
+    expect(INDIAN_GROCERY_CATALOG.length).toBeGreaterThanOrEqual(400)
+    expect(getEssentialIndianGroceries().length).toBeGreaterThanOrEqual(25)
+    expect(detectAisle('Turmeric Powder')).toBe('spices')
+    expect(detectAisle('Garam Masala')).toBe('spices')
+    expect(detectAisle('Mustard Oil')).toBe('oils')
+    expect(detectAisle('Chicken Breast')).toBe('meat')
+    expect(detectAisle('Ladi Pav')).toBe('bakery')
+    expect(detectAisle('Rajma')).toBe('dals')
+    expect(detectAisle('India Gate Basmati Rice')).toBe('rice')
+    expect(detectAisle('Almonds Badam')).toBe('dryfruits')
+    expect(detectAisle('Mango')).toBe('fruits')
+    expect(detectAisle('Mango Pickle Achar')).toBe('condiments')
+    expect(detectAisle('Jaggery Gur')).toBe('sweeteners')
+    expect(detectAisle('Tata Tea Gold')).toBe('beverages')
+    expect(detectAisle('Frozen Veg Momos')).toBe('frozen')
+    expect(detectAisle('Kuttu Atta')).toBe('regional')
+
+    // Every category must be populated
+    const coveredAisles = new Set(INDIAN_GROCERY_CATALOG.map((i) => i.aisle))
+    for (const aisle of GROCERY_AISLES) {
+      expect(coveredAisles.has(aisle.id)).toBe(true)
+    }
+
+    // Strictly zero beef, pork, pig, bacon, ham, or lard
+    const excluded = /\b(beef|veal|pork|pig|bacon|ham|lard|prosciutto|pepperoni|chorizo)\b/i
+    for (const item of INDIAN_GROCERY_CATALOG) {
+      expect(excluded.test(`${item.name} ${item.note ?? ''}`)).toBe(false)
+    }
+
+    const brands = new Set(INDIAN_GROCERY_CATALOG.map((i) => i.brand).filter(Boolean))
+    for (const required of ['Amul', 'Pintola', 'Yogabar', 'MuscleBlaze', 'MyFitness', 'Alpino', 'The Whole Truth', 'Harvest Gold', 'The Health Factory', 'Britannia', 'Tata Sampann', 'Aashirvaad', 'Fortune', 'Everest', 'MDH']) {
+      expect(brands.has(required)).toBe(true)
+    }
+
+    const firstPass = addCatalogItems([], getEssentialIndianGroceries())
+    const secondPass = addCatalogItems(firstPass, INDIAN_GROCERY_CATALOG)
+    expect(secondPass.length).toBe(INDIAN_GROCERY_CATALOG.length)
+  })
 })

@@ -3,18 +3,27 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
-    <meta name="theme-color" content="#000000" />
+    <meta name="theme-color" content="#08080a" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="black" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <script>
+      try {
+        var t = localStorage.getItem('theme') || 'oled';
+        document.documentElement.dataset.theme = t;
+        var bg = t === 'light' ? '#f5f5f7' : t === 'glass' ? '#080b10' : t === 'grey' ? '#0e0f12' : '#08080a';
+        var m = document.querySelector('meta[name="theme-color"]');
+        if (m) m.setAttribute('content', bg);
+      } catch (e) {}
+    </script>
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-    <meta name="description" content="Local-first calorie and macro tracker with AI logging." />
-    <meta property="og:title" content="Dietro — Calorie & Nutrition Tracker" />
-    <meta property="og:description" content="Local-first calorie and macro tracker with AI logging." />
-    <title>Dietro — Calorie & Nutrition Tracker</title>
+    <meta name="description" content="Private offline-first nutrition, Indian food library, and strength workout tracker with PR analytics and smart progression." />
+    <meta property="og:title" content="Dietro — Nutrition & Strength Tracker" />
+    <meta property="og:description" content="Private offline-first nutrition, Indian food library, and strength workout tracker with PR analytics and smart progression." />
+    <title>Dietro — Nutrition & Strength Tracker</title>
   </head>
   <body>
     <div id="root"></div>

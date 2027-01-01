@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { Camera, ImageUp, LoaderCircle, Mic, ScanBarcode, ScanText, Sparkles, Square, Trash2, Zap } from 'lucide-react'
+import { Camera, ImageUp, LoaderCircle, Mic, ScanBarcode, ScanText, Search, Sparkles, Square, Trash2, X, Zap } from 'lucide-react'
 import { MEALS, type Meal } from '../../shared/schema.ts'
 import { parseFood, transcribe } from '../lib/ai.ts'
 import { addEntries, db, saveFood, type AiSettings, type Food } from '../lib/db.ts'
@@ -9,19 +9,19 @@ import { estimateLocally } from '../lib/localFoods.ts'
 import { fromItem, round, sum, totals, type Macros, type Portion } from '../lib/nutrition.ts'
 import { applyPer100 } from '../lib/barcode.ts'
 import { BarcodeScannerModal } from './BarcodeScannerModal.tsx'
-import { mealName } from '../lib/prefs.ts'
+import { mealName, mealShortName } from '../lib/prefs.ts'
 import { MAX_DAY_KCAL, sanity } from '../lib/limits.ts'
 import { FoodSearch } from './FoodSearch.tsx'
 import { recordFoodPick } from '../lib/foodHabits.ts'
 import { PortionCard } from './PortionCard.tsx'
-import { Field, NumberInput, Segmented, Sheet } from './ui.tsx'
+import { Field, NumberInput, Sheet } from './ui.tsx'
 import { MealTimeLockModal } from './MealTimeLockModal.tsx'
 import type { Profile } from '../lib/goals.ts'
 import {
   buildMealTimePrompt,
   getMealTimeStatus,
   getOpenMealNow,
-  isMealTimeLockEnabled,
+  needsMealCheckIn,
   type MealTimePrompt,
 } from '../lib/mealTime.ts'
 
@@ -140,16 +140,47 @@ export function LogSheet({ date, today, profile, initialMeal, initiallyUnlocked,
     }
   }
 
-  const recent = useLiveQuery(() => db.foods.orderBy('lastUsed').reverse().limit(8).toArray(), []) ?? []
-  const local = text.trim() ? estimateLocally(text) : null
+  const local = useMemo(() => (text.trim() ? estimateLocally(text) : null), [text])
+  const showMultiInstant = Boolean(local && local.portions.length > 1 && !drafts.length)
 
   function useInstant() {
     if (!local?.portions.length) return
     request.current?.abort()
     setBusy('')
     setDrafts(local.portions.map(draft))
-    setNotes('Instant estimate from typical values, not AI. Adjust anything that looks off.')
+    setNotes('Instant estimate from typical values. Adjust anything that looks off.')
     setError(local.missed.length ? `Not in the offline list: ${local.missed.join(', ')}. Add it in Manual, or retry AI.` : '')
+  }
+
+  function handleSelectMeal(next: Meal) {
+    if (next === meal) return
+    if (unlockedMeals.includes(next)) {
+      setMeal(next)
+      return
+    }
+    const now = new Date()
+    if (!needsMealCheckIn(next, date, today, now)) {
+      setMeal(next)
+      return
+    }
+    const status = getMealTimeStatus(next, date, today, now)
+    if (status === 'past_day') {
+      setMeal(next)
+      return
+    }
+    const suggested = getOpenMealNow(now)
+    setLockPrompt({
+      meal: next,
+      prompt: buildMealTimePrompt(
+        next,
+        status,
+        mealName(next),
+        suggested ? mealName(suggested) : null,
+        suggested,
+        profile,
+        now,
+      ),
+    })
   }
 
   function cancel() {
@@ -168,96 +199,202 @@ export function LogSheet({ date, today, profile, initialMeal, initiallyUnlocked,
       footer={
         <>
           {drafts.length > 0 && (
-            <p className="mb-2 flex justify-between text-sm tabular-nums">
-              <span className="text-zinc-400">{drafts.length} item{drafts.length > 1 ? 's' : ''} · P {round(total.proteinG)}g · C {round(total.carbsG)}g · F {round(total.fatG)}g</span>
-              <strong>{round(total.calories)} kcal</strong>
+            <p className="mb-2 flex justify-between text-xs tabular-nums">
+              <span className="text-zinc-400">
+                {drafts.length} item{drafts.length > 1 ? 's' : ''} · P {round(total.proteinG)}g · C {round(total.carbsG)}g · F {round(total.fatG)}g
+              </span>
+              <strong className="text-sm text-zinc-100">{round(total.calories)} kcal</strong>
             </p>
           )}
           {warnings.map((w) => <p key={w.message} role="alert" className={`mb-2 text-xs ${w.block ? 'text-red-300' : 'text-carbs'}`}>{w.message}</p>)}
-          <button type="button" className="btn btn-primary w-full !min-h-12" disabled={!drafts.length || saving || blocked || Boolean(busy)} onClick={() => void save()}>
+          <button type="button" className="btn btn-primary w-full !min-h-11" disabled={!drafts.length || saving || blocked || Boolean(busy)} onClick={() => void save()}>
             Save to {mealName(meal)}
           </button>
         </>
       }>
       <div className="space-y-3">
-        <Segmented
-          label="Meal"
-          value={meal}
-          onChange={(next) => {
-            if (next === meal) return
-            if (!isMealTimeLockEnabled() || unlockedMeals.includes(next)) {
-              setMeal(next)
-              return
-            }
-            const now = new Date()
-            const status = getMealTimeStatus(next, date, today, now)
-            if (status === 'open' || status === 'past_day') {
-              setMeal(next)
-              return
-            }
-            const suggested = getOpenMealNow(now)
-            setLockPrompt({
-              meal: next,
-              prompt: buildMealTimePrompt(
-                next,
-                status,
-                mealName(next),
-                suggested ? mealName(suggested) : null,
-                suggested,
-                profile,
-                now,
-              ),
-            })
-          }}
-          options={MEALS.map((m) => ({ id: m, label: mealName(m) }))}
-        />
-        <Segmented label="Logging method" value={tab} onChange={(t) => { setTab(t); setError('') }}
-          options={[{ id: 'text', label: 'AI Text' }, { id: 'photo', label: 'Photo / Label' }, { id: 'manual', label: 'Manual' }]} />
+        {/* Slim horizontal meal selector */}
+        <div className="flex gap-1 overflow-x-auto pb-0.5" role="radiogroup" aria-label="Meal">
+          {MEALS.map((m) => {
+            const active = meal === m
+            return (
+              <button
+                key={m}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                onClick={() => handleSelectMeal(m)}
+                className={`min-h-8 shrink-0 rounded-full px-3 text-xs font-medium whitespace-nowrap transition-colors ${
+                  active
+                    ? 'bg-[var(--color-cta-bg)] text-[var(--color-cta-fg)]'
+                    : 'bg-card text-zinc-400 hover:text-zinc-100'
+                }`}
+              >
+                {mealShortName(m)}
+              </button>
+            )
+          })}
+        </div>
+
+        {/* Clean thin underline mode tabs */}
+        <div className="flex border-b border-line" role="tablist" aria-label="Logging method">
+          {([
+            { id: 'text' as const, label: 'Quick Log' },
+            { id: 'photo' as const, label: 'Photo' },
+            { id: 'manual' as const, label: 'Manual' },
+          ]).map((item) => {
+            const active = tab === item.id
+            return (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => { setTab(item.id); setError('') }}
+                className={`relative flex-1 pb-2.5 text-xs font-semibold transition-colors ${
+                  active ? 'text-white' : 'text-zinc-500 hover:text-zinc-300'
+                }`}
+              >
+                {item.label}
+                {active && <span className="absolute right-4 bottom-0 left-4 h-0.5 rounded-full bg-[var(--color-cta-bg)]" />}
+              </button>
+            )
+          })}
+        </div>
 
         {tab === 'text' && (
-          <>
-            {text && <button type="button" className="ml-auto block min-h-9 px-2 text-xs text-zinc-400 underline" onClick={() => setText('')}>Clear text</button>}
-            <textarea className={`field resize-none ${drafts.length ? 'min-h-16' : 'min-h-24'}`} maxLength={2000} aria-label="Describe what you ate"
-              placeholder="e.g. 2 boiled eggs, 2 roti, 1 bowl dal" value={text} onChange={(e) => setText(e.target.value)} />
-            {!drafts.length && recent.length > 0 && (
-              <div className="flex gap-2 overflow-x-auto pb-1" aria-label="Saved foods">
-                {recent.map(({ id, uses, lastUsed, ...p }) => (
-                  <button key={id} type="button" className="btn btn-ghost shrink-0 text-sm" onClick={() => setDrafts((d) => [...d, draft(p)])}>+ {p.name}</button>
-                ))}
+          <div className="space-y-2.5">
+            {/* Single unified smart search / meal input bar */}
+            <div className="rounded-2xl border border-line bg-card p-1.5 transition-colors focus-within:border-zinc-500">
+              <div className="flex items-center gap-2 px-2">
+                <Search size={16} className="shrink-0 text-zinc-500" />
+                <input
+                  className="min-h-10 min-w-0 flex-1 bg-transparent text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
+                  maxLength={2000}
+                  aria-label="Search food or describe what you ate"
+                  placeholder="45gm nakpro, 200ml amul taaza, dal…"
+                  value={text}
+                  onChange={(e) => setText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && text.trim() && !busy && !recording) {
+                      e.preventDefault()
+                      void analyse('text', text.trim())
+                    }
+                  }}
+                />
+                {text && (
+                  <button
+                    type="button"
+                    aria-label="Clear search"
+                    onClick={() => setText('')}
+                    className="grid size-7 shrink-0 place-items-center rounded-full text-zinc-400 hover:bg-raised hover:text-white"
+                  >
+                    <X size={14} />
+                  </button>
+                )}
               </div>
-            )}
-            <div className="flex gap-2">
-              <button type="button" className={`btn btn-ghost ${recording ? '!border-red-500 !text-red-400' : ''}`}
-                aria-label={recording ? 'Stop recording' : 'Speak your meal'} disabled={Boolean(busy)} onClick={() => void toggleVoice()}>
-                {recording ? <Square size={18} /> : <Mic size={18} />}
-              </button>
-              <button type="button" className="btn btn-ghost" aria-label="Scan barcode" onClick={() => setScanning(true)}><ScanBarcode size={18} /></button>
-              <button type="button" className="btn btn-ghost flex-1 !text-accent" disabled={!text.trim() || Boolean(busy) || recording}
-                onClick={() => void analyse('text', text.trim())}>
-                <Sparkles size={18} /> Analyse with AI
-              </button>
+              <div className="mt-1 flex items-center gap-1.5 border-t border-line/60 px-1 pt-1.5">
+                <button
+                  type="button"
+                  className={`inline-flex min-h-8 items-center gap-1.5 rounded-xl px-2.5 text-xs font-medium transition-colors ${
+                    recording ? 'bg-red-950/70 text-red-300' : 'text-zinc-400 hover:bg-raised hover:text-zinc-100'
+                  }`}
+                  aria-label={recording ? 'Stop recording' : 'Speak your meal'}
+                  disabled={Boolean(busy)}
+                  onClick={() => void toggleVoice()}
+                >
+                  {recording ? <Square size={13} /> : <Mic size={14} />}
+                  <span>{recording ? 'Stop' : 'Voice'}</span>
+                </button>
+                <button
+                  type="button"
+                  className="inline-flex min-h-8 items-center gap-1.5 rounded-xl px-2.5 text-xs font-medium text-zinc-400 transition-colors hover:bg-raised hover:text-zinc-100"
+                  aria-label="Scan barcode"
+                  onClick={() => setScanning(true)}
+                >
+                  <ScanBarcode size={14} />
+                  <span>Scan</span>
+                </button>
+                <button
+                  type="button"
+                  className="ml-auto inline-flex min-h-8 items-center gap-1.5 rounded-xl bg-raised px-3 text-xs font-semibold text-zinc-100 transition-colors hover:bg-zinc-700 disabled:opacity-40"
+                  disabled={!text.trim() || Boolean(busy) || recording}
+                  onClick={() => void analyse('text', text.trim())}
+                >
+                  <Sparkles size={13} />
+                  <span>Analyse with AI</span>
+                </button>
+              </div>
             </div>
-            {local && local.portions.length > 0 && !drafts.length && (
-              <button type="button" className="btn btn-ghost w-full" onClick={useInstant}>
-                <Zap size={18} className="text-carbs" /> Instant estimate
-                <span className="font-normal text-zinc-500">
-                  {local.missed.length ? `${local.portions.length} of ${local.portions.length + local.missed.length} foods` : 'offline'}
-                </span>
+
+            {showMultiInstant && local && (
+              <button
+                type="button"
+                className="flex min-h-10 w-full items-center justify-center gap-2 rounded-xl border border-line bg-raised/60 px-3 text-xs font-semibold text-zinc-100 transition-colors hover:bg-raised"
+                onClick={useInstant}
+              >
+                <Zap size={14} className="text-carbs" />
+                <span>Add {local.portions.length} items instantly (offline)</span>
               </button>
             )}
-          </>
+
+            <div aria-live="polite">
+              {busy && <Busy label={busy} onCancel={cancel} />}
+              {error && <p role="alert" className="rounded-xl bg-red-950/60 p-3 text-xs break-words text-red-300">{error}</p>}
+            </div>
+
+            {/* Selected foods ready to save */}
+            {drafts.length > 0 && (
+              <section className="space-y-2">
+                <div className="flex items-center justify-between px-0.5">
+                  <h3 className="text-xs font-semibold tracking-[0.04em] text-zinc-400 uppercase">Review & Adjust</h3>
+                  {notes && <span className="truncate pl-2 text-[11px] text-zinc-500">{notes}</span>}
+                </div>
+                {drafts.map((d) => (
+                  <PortionCard key={d.key} portion={d} saved={savedKeys.includes(d.key)}
+                    onChange={(p) => setDrafts((list) => list.map((x) => (x.key === d.key ? { ...p, key: d.key } : x)))}
+                    onRemove={() => setDrafts((list) => list.filter((x) => x.key !== d.key))}
+                    onSaveFood={savedKeys.includes(d.key) ? undefined : () => {
+                      const { key, ...p } = d
+                      void saveFood(p).then(() => setSavedKeys((k) => [...k, key]))
+                    }} />
+                ))}
+              </section>
+            )}
+
+            {/* Unified live search & browsable 2,500+ food catalog */}
+            {(!drafts.length || text.trim().length > 0) && (
+              <FoodSearch
+                meal={meal}
+                query={text}
+                showUsualsBar={!drafts.length}
+                onAdd={(p, meta) => {
+                  setDrafts((d) => [...d, draft(p)])
+                  if (meta?.scaled) {
+                    setNotes('Auto-scaled from serving label.')
+                  } else if (meta?.estimated) {
+                    setNotes((prev) => prev || 'Estimated from offline Indian library.')
+                  }
+                  setText('')
+                  setError('')
+                }}
+              />
+            )}
+          </div>
         )}
 
         {tab === 'photo' && (
-          <>
-            <button type="button" className="btn btn-ghost w-full" onClick={() => setScanning(true)}><ScanBarcode size={18} /> Scan barcode</button>
+          <div className="space-y-2.5">
+            <button type="button" className="btn btn-ghost w-full" onClick={() => setScanning(true)}>
+              <ScanBarcode size={18} /> Scan barcode
+            </button>
             {([['image', 'Snap meal plate', 'Whole plate, from above, good light'], ['label_ocr', 'Read nutrition label', 'Flat, sharp, per-100 g table visible']] as const).map(([mode, title, tip]) => (
-              <div key={mode} className={`card space-y-2 !p-3 ${photoMode === mode && image ? 'ring-1 ring-accent' : ''}`}>
-                <p className="font-semibold">{title}<span className="block text-xs font-normal text-zinc-500">{tip}</span></p>
+              <div key={mode} className={`card space-y-2 !p-3 ${photoMode === mode && image ? 'ring-1 ring-[var(--color-cta-bg)]' : ''}`}>
+                <p className="text-sm font-semibold">{title}<span className="block text-xs font-normal text-zinc-500">{tip}</span></p>
                 <div className="grid grid-cols-2 gap-2">
                   {([['Camera', Camera, 'environment'], ['Gallery', ImageUp, undefined]] as const).map(([label, Icon, captureMode]) => (
-                    <label key={label} className="btn btn-ghost cursor-pointer has-focus-visible:outline-2 has-focus-visible:outline-accent">
-                      <Icon size={18} /> {label}
+                    <label key={label} className="btn btn-ghost cursor-pointer has-focus-visible:outline-2 has-focus-visible:outline-[var(--color-cta-bg)]">
+                      <Icon size={16} /> {label}
                       <input type="file" accept="image/*" capture={captureMode} className="sr-only"
                         onChange={(e) => { setPhotoMode(mode); onFile(e.target.files?.[0]); e.target.value = '' }} />
                     </label>
@@ -268,43 +405,57 @@ export function LogSheet({ date, today, profile, initialMeal, initiallyUnlocked,
             {image && (
               <>
                 <img src={image} alt="Selected food or label" className="max-h-56 w-full rounded-2xl bg-card object-contain" />
-                <button type="button" className="btn btn-ghost w-full !text-accent" disabled={Boolean(busy)} onClick={() => void analyse(photoMode, image)}>
-                  <ScanText size={18} /> Analyse {photoMode === 'image' ? 'meal' : 'label'}
+                <button type="button" className="btn btn-ghost w-full !text-white" disabled={Boolean(busy)} onClick={() => void analyse(photoMode, image)}>
+                  <ScanText size={16} /> Analyse {photoMode === 'image' ? 'meal' : 'label'}
                 </button>
               </>
             )}
-            <p className="text-xs text-zinc-500">Shoot from above in good light; keep labels flat. The compressed photo is sent to the AI provider. It isn’t stored.</p>
-          </>
+            <div aria-live="polite">
+              {busy && <Busy label={busy} onCancel={cancel} />}
+              {error && <p role="alert" className="rounded-xl bg-red-950/60 p-3 text-xs break-words text-red-300">{error}</p>}
+            </div>
+            {drafts.length > 0 && (
+              <section className="space-y-2">
+                <h3 className="text-xs font-semibold tracking-[0.04em] text-zinc-400 uppercase">Review & Adjust</h3>
+                {drafts.map((d) => (
+                  <PortionCard key={d.key} portion={d} saved={savedKeys.includes(d.key)}
+                    onChange={(p) => setDrafts((list) => list.map((x) => (x.key === d.key ? { ...p, key: d.key } : x)))}
+                    onRemove={() => setDrafts((list) => list.filter((x) => x.key !== d.key))}
+                    onSaveFood={savedKeys.includes(d.key) ? undefined : () => {
+                      const { key, ...p } = d
+                      void saveFood(p).then(() => setSavedKeys((k) => [...k, key]))
+                    }} />
+                ))}
+                {notes && <p className="text-xs text-zinc-500">{notes}</p>}
+              </section>
+            )}
+            <p className="text-xs text-zinc-500">Compressed photos are sent only for analysis and are not stored.</p>
+          </div>
         )}
 
-        {tab === 'manual' && <ManualEntry onAdd={(p) => setDrafts((d) => [...d, draft(p)])} />}
+        {tab === 'manual' && (
+          <div className="space-y-2.5">
+            <ManualEntry onAdd={(p) => setDrafts((d) => [...d, draft(p)])} />
+            {drafts.length > 0 && (
+              <section className="space-y-2">
+                <h3 className="text-xs font-semibold tracking-[0.04em] text-zinc-400 uppercase">Review & Adjust</h3>
+                {drafts.map((d) => (
+                  <PortionCard key={d.key} portion={d} saved={savedKeys.includes(d.key)}
+                    onChange={(p) => setDrafts((list) => list.map((x) => (x.key === d.key ? { ...p, key: d.key } : x)))}
+                    onRemove={() => setDrafts((list) => list.filter((x) => x.key !== d.key))}
+                    onSaveFood={savedKeys.includes(d.key) ? undefined : () => {
+                      const { key, ...p } = d
+                      void saveFood(p).then(() => setSavedKeys((k) => [...k, key]))
+                    }} />
+                ))}
+              </section>
+            )}
+          </div>
+        )}
 
         {scanning && (
           <BarcodeScannerModal onClose={() => setScanning(false)}
             onFound={(f) => { setDrafts((d) => [...d, draft(applyPer100(f.name, f.per100))]); setScanning(false) }} />
-        )}
-
-        {!text.trim() && !drafts.length && <FoodSearch meal={meal} onAdd={(p) => setDrafts((d) => [...d, draft(p)])} />}
-
-        <div aria-live="polite">
-          {busy && <Busy label={busy} onCancel={cancel} />}
-          {error && <p role="alert" className="rounded-xl bg-red-950/60 p-3 text-sm break-words text-red-300">{error}</p>}
-        </div>
-
-        {drafts.length > 0 && (
-          <section className="space-y-2">
-            <h3 className="pt-1 text-sm font-bold text-zinc-300">Review & Adjust</h3>
-            {drafts.map((d) => (
-              <PortionCard key={d.key} portion={d} saved={savedKeys.includes(d.key)}
-                onChange={(p) => setDrafts((list) => list.map((x) => (x.key === d.key ? { ...p, key: d.key } : x)))}
-                onRemove={() => setDrafts((list) => list.filter((x) => x.key !== d.key))}
-                onSaveFood={savedKeys.includes(d.key) ? undefined : () => {
-                  const { key, ...p } = d
-                  void saveFood(p).then(() => setSavedKeys((k) => [...k, key]))
-                }} />
-            ))}
-            {notes && <p className="text-xs text-zinc-500">{notes}</p>}
-          </section>
         )}
       </div>
       {lockPrompt && (
@@ -334,13 +485,13 @@ function Busy({ label, onCancel }: { label: string; onCancel: () => void }) {
     return () => window.clearInterval(id)
   }, [])
   return (
-    <div className="flex items-center gap-2 text-sm text-zinc-400">
-      <LoaderCircle size={18} className="shrink-0 animate-spin" />
+    <div className="flex items-center gap-2 text-xs text-zinc-400">
+      <LoaderCircle size={15} className="shrink-0 animate-spin" />
       <span className="min-w-0 flex-1">
         {label} <span className="tabular-nums" aria-hidden="true">{seconds}s</span>
-        {seconds >= 8 && <span className="block text-xs text-zinc-500">Slow reply. Trying a backup if needed.</span>}
+        {seconds >= 8 && <span className="block text-[11px] text-zinc-500">Slow reply. Trying a backup if needed.</span>}
       </span>
-      <button type="button" className="btn btn-ghost" onClick={onCancel}>Cancel</button>
+      <button type="button" className="btn btn-ghost !min-h-8 !px-2.5 text-xs" onClick={onCancel}>Cancel</button>
     </div>
   )
 }
@@ -358,6 +509,7 @@ function ManualEntry({ onAdd }: { onAdd: (p: Portion) => void }) {
   const [macros, setMacros] = useState<Macros>(emptyMacros)
   const [remember, setRemember] = useState(true)
   const [form, setForm] = useState(0)
+  const [undoFood, setUndoFood] = useState<Food | null>(null)
   const valid = name.trim() !== '' && qty > 0 && macros.calories >= 0
 
   function add() {
@@ -378,17 +530,51 @@ function ManualEntry({ onAdd }: { onAdd: (p: Portion) => void }) {
       {(foods?.length ?? 0) > 0 && (
         <div className="space-y-2">
           <input className="field" placeholder="Search saved foods" aria-label="Search saved foods" value={search} onChange={(e) => setSearch(e.target.value)} />
-          <ul className="space-y-1">
+          <ul className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-card">
             {shown.map((f) => (
-              <li key={f.id} className="flex items-center gap-1 rounded-2xl bg-card">
-                <button type="button" className="min-h-12 min-w-0 flex-1 rounded-2xl px-3 py-1 text-left" onClick={() => pick(f)}>
-                  <span className="block truncate text-sm font-semibold">{f.name}</span>
+              <li key={f.id} className="flex items-center gap-1 pr-1">
+                <button type="button" className="min-h-11 min-w-0 flex-1 px-3 py-1.5 text-left hover:bg-raised/40" onClick={() => pick(f)}>
+                  <span className="block truncate text-sm font-medium">{f.name}</span>
                   <span className="text-xs text-zinc-500 tabular-nums">{round(f.servings, 1)} {f.unit} · {round(totals(f).calories)} kcal</span>
                 </button>
-                <button type="button" className="icon-btn" aria-label={`Delete saved food ${f.name}`} onClick={() => void db.foods.delete(f.id)}><Trash2 size={16} /></button>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label={`Delete saved food ${f.name}`}
+                  onClick={() => {
+                    setUndoFood(f)
+                    void db.foods.delete(f.id)
+                  }}
+                >
+                  <Trash2 size={15} />
+                </button>
               </li>
             ))}
           </ul>
+          {undoFood && (
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-line bg-raised px-3.5 py-2 text-xs text-zinc-200">
+              <span className="truncate">Removed {undoFood.name}</span>
+              <div className="flex shrink-0 items-center gap-2.5">
+                <button
+                  type="button"
+                  className="font-bold text-white underline underline-offset-2"
+                  onClick={() => {
+                    void db.foods.put(undoFood)
+                    setUndoFood(null)
+                  }}
+                >
+                  Undo
+                </button>
+                <button
+                  type="button"
+                  className="text-zinc-500 hover:text-zinc-300"
+                  onClick={() => setUndoFood(null)}
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
       <form key={form} className="card space-y-3" onSubmit={(e) => { e.preventDefault(); if (valid) add() }}>
@@ -406,7 +592,7 @@ function ManualEntry({ onAdd }: { onAdd: (p: Portion) => void }) {
         </div>
         <div className="flex flex-wrap gap-1">
           {(['g', 'ml', 'piece', 'katori', 'roti', 'bowl', 'scoop'] as const).map((u) => (
-            <button key={u} type="button" aria-pressed={unit === u} className={`min-h-9 rounded-full px-3 text-xs ${unit === u ? 'bg-accent text-[#03150e]' : 'bg-raised'}`} onClick={() => setUnit(u)}>{u}</button>
+            <button key={u} type="button" aria-pressed={unit === u} className={`min-h-8 rounded-full px-2.5 text-xs ${unit === u ? 'bg-[var(--color-cta-bg)] text-[var(--color-cta-fg)]' : 'bg-raised text-zinc-300'}`} onClick={() => setUnit(u)}>{u}</button>
           ))}
         </div>
         <p className="text-xs text-zinc-500">Macro check (4P + 4C + 9F): {Math.round(4 * macros.proteinG + 4 * macros.carbsG + 9 * macros.fatG)} kcal</p>
@@ -417,11 +603,11 @@ function ManualEntry({ onAdd }: { onAdd: (p: Portion) => void }) {
             </Field>
           ))}
         </div>
-        <label className="flex min-h-11 items-center gap-2 text-sm text-zinc-300">
-          <input type="checkbox" className="size-5 accent-accent" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
+        <label className="flex min-h-10 items-center gap-2 text-sm text-zinc-300">
+          <input type="checkbox" className="size-4 accent-zinc-200" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
           Remember in saved foods
         </label>
-        <button type="submit" className="btn btn-ghost w-full !text-accent" disabled={!valid}>Add to review</button>
+        <button type="submit" className="btn btn-ghost w-full !text-white" disabled={!valid}>Add to review</button>
       </form>
     </div>
   )

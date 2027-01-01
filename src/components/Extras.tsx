@@ -38,6 +38,8 @@ import { sanity } from '../lib/limits.ts'
 import { estimateLocally } from '../lib/localFoods.ts'
 import { fromItem, round, scale, sum, totals, type Portion } from '../lib/nutrition.ts'
 import { suggest } from '../lib/smart.ts'
+import { getOpenMealNow } from '../lib/mealTime.ts'
+import { useBodyScrollLock, useEscapeKey } from './ui.tsx'
 
 interface ChatMessage {
   q: string
@@ -60,17 +62,13 @@ const DEFAULT_BOOST_IDS = [
 ]
 
 function detectCurrentSlot(): Meal {
-  const h = new Date().getHours()
-  if (h >= 4 && h < 11) return 'breakfast'
-  if (h >= 11 && h < 16) return 'lunch'
-  if (h >= 18 && h < 23) return 'dinner'
-  return 'snacks'
+  return getOpenMealNow() ?? 'dinner'
 }
 
 const SOURCE_META: Record<CoachSource, { label: string; className: string }> = {
-  smart: { label: 'Smart · 0 tok', className: 'text-emerald-300 bg-emerald-500/15 border-emerald-400/25' },
+  smart: { label: 'Smart · 0 tok', className: 'text-zinc-200 bg-raised border-line' },
   cache: { label: 'Cached · 0 tok', className: 'text-sky-300 bg-sky-500/15 border-sky-400/25' },
-  ai: { label: 'AI', className: 'text-accent bg-accent/15 border-accent/30' },
+  ai: { label: 'AI', className: 'text-white bg-white/10 border-white/25' },
 }
 
 const SLOT_LABELS: { id: Meal; short: string; label: string }[] = [
@@ -78,6 +76,7 @@ const SLOT_LABELS: { id: Meal; short: string; label: string }[] = [
   { id: 'lunch', short: 'L', label: 'Lunch' },
   { id: 'dinner', short: 'D', label: 'Dinner' },
   { id: 'snacks', short: 'S', label: 'Snacks' },
+  { id: 'late_night', short: 'LN', label: 'Late night' },
 ]
 
 function loadChatHistory(): ChatMessage[] {
@@ -214,9 +213,9 @@ export function Coach({
       <button
         type="button"
         onClick={() => setFullOpen(true)}
-        className="card icon-spring flex w-full items-center gap-3 !p-3 text-left hover:border-accent/45"
+        className="card icon-spring flex w-full items-center gap-3 !p-3 text-left hover:border-zinc-500"
       >
-        <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-accent/14 text-accent">
+        <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-raised text-zinc-200">
           <Bot size={18} />
         </span>
         <span className="min-w-0 flex-1">
@@ -229,77 +228,149 @@ export function Coach({
       </button>
 
       {fullOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Nutrition Coach chat"
-          className="glass-modal fixed inset-0 z-[60] flex flex-col bg-black/94"
-        >
-          <header className="flex items-center gap-2.5 border-b border-white/10 px-4 py-3">
-            <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-accent/15 text-accent ring-1 ring-accent/30">
-              <Sparkles size={17} />
-            </span>
-            <div className="min-w-0 flex-1">
-              <h2 className="text-base font-bold leading-tight">Nutrition Coach</h2>
-              <p className="text-xs text-zinc-400 tabular-nums">
-                {round(proteinLeft)}g P left · {round(kcalLeft)} kcal
-              </p>
-            </div>
-            <button
-              type="button"
-              aria-pressed={veg}
-              className={`icon-spring flex min-h-8 items-center gap-1 rounded-full px-2.5 text-xs font-medium ${
-                veg ? 'bg-emerald-500/20 text-emerald-300' : 'bg-raised text-zinc-400'
-              }`}
-              onClick={() => {
-                localStorage.setItem('veg', veg ? '0' : '1')
-                setVeg(!veg)
-              }}
-            >
-              <Leaf size={13} /> Veg
-            </button>
-            <button
-              type="button"
-              aria-label="Close Coach chat"
-              className="icon-spring flex size-9 items-center justify-center rounded-full bg-raised text-zinc-200"
-              onClick={() => setFullOpen(false)}
-            >
-              <X size={18} />
-            </button>
-          </header>
-          <div className="flex min-h-0 flex-1 flex-col gap-3 p-4">
-            <CoachBody {...sharedProps} />
-            {boosters.length > 0 && (
-              <div className="space-y-1.5 border-t border-white/10 pt-2.5">
-                <p className="text-xs font-medium text-zinc-400">Quick protein boosters</p>
-                <div className="flex gap-2 overflow-x-auto pb-1">
-                  {boosters.map((b) => (
-                    <button
-                      key={b.name}
-                      type="button"
-                      className="surface-raised icon-spring flex min-w-36 shrink-0 flex-col rounded-xl p-2.5 text-left"
-                      onClick={() => {
-                        recordFoodPick({ name: b.name }, detectCurrentSlot(), b.brand)
-                        setFullOpen(false)
-                        window.dispatchEvent(new CustomEvent(APP_LOG_EVENT, { detail: b.logText }))
-                      }}
-                    >
-                      <span className="flex items-center gap-1">
-                        <span className="min-w-0 flex-1 truncate text-xs font-semibold text-zinc-100">{b.name}</span>
-                        <Plus size={12} className="shrink-0 text-accent" />
-                      </span>
-                      <span className="mt-0.5 text-[11px] text-zinc-400 tabular-nums">
-                        {b.protein}g P · {b.kcal} kcal
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
+        <CoachDialog
+          proteinLeft={proteinLeft}
+          kcalLeft={kcalLeft}
+          veg={veg}
+          onToggleVeg={() => {
+            localStorage.setItem('veg', veg ? '0' : '1')
+            setVeg(!veg)
+          }}
+          onClose={() => setFullOpen(false)}
+          sharedProps={sharedProps}
+          boosters={boosters}
+        />
       )}
     </>
+  )
+}
+
+function CoachDialog({
+  proteinLeft,
+  kcalLeft,
+  veg,
+  onToggleVeg,
+  onClose,
+  sharedProps,
+  boosters,
+}: {
+  proteinLeft: number
+  kcalLeft: number
+  veg: boolean
+  onToggleVeg: () => void
+  onClose: () => void
+  sharedProps: {
+    kcalLeft: number
+    proteinLeft: number
+    vegOnly: boolean
+    usuals: string[]
+    eatenShort: string
+    recoveryNote?: string
+    diet?: DietHealthScreening
+  }
+  boosters: { name: string; brand?: string; protein: number; kcal: number; logText: string }[]
+}) {
+  useBodyScrollLock()
+  useEscapeKey(onClose)
+
+  const [inputFocused, setInputFocused] = useState(false)
+  const [vp, setVp] = useState<{ height: number; top: number; tight: boolean } | null>(null)
+
+  useEffect(() => {
+    const vv = window.visualViewport
+    if (!vv) return
+    const update = () => {
+      const keyboardLikely = window.innerHeight - vv.height > 110
+      setVp({
+        height: Math.round(vv.height),
+        top: Math.round(vv.offsetTop),
+        tight: keyboardLikely || vv.height < 560,
+      })
+    }
+    update()
+    vv.addEventListener('resize', update)
+    vv.addEventListener('scroll', update)
+    return () => {
+      vv.removeEventListener('resize', update)
+      vv.removeEventListener('scroll', update)
+    }
+  }, [])
+
+  const hideBoosters = inputFocused || Boolean(vp?.tight)
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Nutrition Coach chat"
+      className="opaque-sheet fixed inset-x-0 top-0 z-[60] flex h-dvh flex-col overflow-hidden text-white"
+      style={vp ? { top: `${vp.top}px`, height: `${vp.height}px` } : undefined}
+    >
+      <header className="flex shrink-0 items-center gap-2.5 border-b border-line px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3">
+        <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-raised text-white ring-1 ring-white/15">
+          <Sparkles size={17} />
+        </span>
+        <div className="min-w-0 flex-1">
+          <h2 className="text-base leading-tight font-bold">Nutrition Coach</h2>
+          <p className="text-xs text-zinc-400 tabular-nums">
+            {round(proteinLeft)}g P left · {round(kcalLeft)} kcal
+          </p>
+        </div>
+        <button
+          type="button"
+          aria-pressed={veg}
+          className={`icon-spring flex min-h-8 shrink-0 items-center gap-1 rounded-full px-2.5 text-xs font-medium ${
+            veg ? 'bg-[var(--color-cta-bg)] text-[var(--color-cta-fg)]' : 'bg-raised text-zinc-400'
+          }`}
+          onClick={onToggleVeg}
+        >
+          <Leaf size={13} /> Veg
+        </button>
+        <button
+          type="button"
+          aria-label="Close Coach chat"
+          className="icon-spring flex size-9 shrink-0 items-center justify-center rounded-full bg-raised text-zinc-200"
+          onClick={onClose}
+        >
+          <X size={18} />
+        </button>
+      </header>
+
+      <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-hidden px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        <CoachBody
+          {...sharedProps}
+          compactComposer={hideBoosters}
+          onInputFocusChange={setInputFocused}
+        />
+        {!hideBoosters && boosters.length > 0 && (
+          <div className="shrink-0 space-y-1.5 border-t border-line pt-2.5">
+            <p className="text-xs font-medium text-zinc-400">Quick protein boosters</p>
+            <div className="flex gap-2 overflow-x-auto pb-1">
+              {boosters.map((b) => (
+                <button
+                  key={b.name}
+                  type="button"
+                  className="surface-raised icon-spring flex min-w-36 shrink-0 flex-col rounded-xl p-2.5 text-left"
+                  onClick={() => {
+                    recordFoodPick({ name: b.name }, detectCurrentSlot(), b.brand)
+                    onClose()
+                    window.dispatchEvent(new CustomEvent(APP_LOG_EVENT, { detail: b.logText }))
+                  }}
+                >
+                  <span className="flex items-center gap-1">
+                    <span className="min-w-0 flex-1 truncate text-xs font-semibold text-zinc-100">{b.name}</span>
+                    <Plus size={12} className="shrink-0 text-zinc-200" />
+                  </span>
+                  <span className="mt-0.5 text-[11px] text-zinc-400 tabular-nums">
+                    {b.protein}g P · {b.kcal} kcal
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
   )
 }
 
@@ -312,6 +383,8 @@ function CoachBody({
   recoveryNote,
   diet,
   compact = false,
+  compactComposer = false,
+  onInputFocusChange,
   onExpand,
 }: {
   kcalLeft: number
@@ -322,6 +395,8 @@ function CoachBody({
   recoveryNote?: string
   diet?: DietHealthScreening
   compact?: boolean
+  compactComposer?: boolean
+  onInputFocusChange?: (focused: boolean) => void
   onExpand?: () => void
 }) {
   const [q, setQ] = useState('')
@@ -338,6 +413,7 @@ function CoachBody({
   const [logging, setLogging] = useState(false)
   const abort = useRef<AbortController | null>(null)
   const endRef = useRef<HTMLDivElement | null>(null)
+  const variantRef = useRef(0)
 
   useEffect(() => {
     if (!compact) endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
@@ -366,6 +442,10 @@ function CoachBody({
     setNote('')
     setBusy(true)
 
+    const recentMeals = chat.slice(0, 6).map((m) => m.meal ?? '').filter(Boolean)
+    const nextSeed = variantRef.current
+    variantRef.current += 1
+
     const ctx = {
       question: trimmed,
       kcalLeft,
@@ -377,6 +457,8 @@ function CoachBody({
       eatenShort,
       recoveryNote,
       diet,
+      excludeMeals: recentMeals,
+      variantSeed: nextSeed,
     }
 
     const saveMsg = (res: { answer: string; meal: string; source: CoachSource }) => {
@@ -441,7 +523,7 @@ function CoachBody({
         const offline = tryLocalCoachReply({ ...ctx, question: `${ctx.mealSlot} high protein meal` })
         if (offline) {
           saveMsg({ answer: offline.answer, meal: offline.meal, source: 'smart' })
-          setNote('AI unavailable — showing instant smart suggestion instead.')
+          setNote('AI unavailable — showing a fresh smart suggestion instead.')
         } else {
           setNote(e instanceof Error ? e.message : 'Coach didn’t reply.')
         }
@@ -533,10 +615,10 @@ function CoachBody({
               key={chip}
               type="button"
               disabled={busy}
-              className="surface-raised icon-spring flex min-h-8 shrink-0 items-center gap-1 rounded-full px-3 text-xs text-zinc-200 transition hover:ring-1 hover:ring-accent/35"
+              className="surface-raised icon-spring flex min-h-8 shrink-0 items-center gap-1 rounded-full px-3 text-xs text-zinc-200 transition hover:ring-1 hover:ring-zinc-500"
               onClick={() => void ask(chip)}
             >
-              <Zap size={11} className="text-emerald-400" />
+              <Zap size={11} className="text-zinc-300" />
               {chip}
             </button>
           ))}
@@ -547,12 +629,12 @@ function CoachBody({
         {latest && (
           <div className="surface-raised space-y-2 rounded-2xl p-3">
             <div className="flex items-center justify-between gap-2">
-              <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium ${SOURCE_META[latest.source].className}`}>
+              <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium ${SOURCE_META[latest.source].className}`}>
                 {latest.source === 'smart' ? <Zap size={10} /> : <Sparkles size={10} />}
                 {SOURCE_META[latest.source].label}
               </span>
               {onExpand && (
-                <button type="button" className="inline-flex items-center gap-0.5 text-[11px] text-zinc-400 hover:text-accent" onClick={onExpand}>
+                <button type="button" className="inline-flex items-center gap-0.5 text-[11px] text-zinc-400 hover:text-white" onClick={onExpand}>
                   Full chat <ChevronRight size={12} />
                 </button>
               )}
@@ -590,12 +672,12 @@ function CoachBody({
   const chronological = [...chat].reverse()
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3">
+    <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-hidden">
       {/* Subtle token-saver bar */}
-      <div className="flex items-center justify-between gap-2 text-[11px]">
+      <div className="flex shrink-0 items-center justify-between gap-2 text-[11px]">
         <div className="flex items-center gap-1.5 text-zinc-400">
-          <Zap size={12} className="text-emerald-400" />
-          <span>Smart answers use <strong className="text-emerald-300">0 tokens</strong></span>
+          <Zap size={12} className="text-zinc-300" />
+          <span>Smart answers use <strong className="text-white">0 tokens</strong></span>
         </div>
         <div className="flex items-center gap-2">
           <span className="rounded-full bg-raised px-2 py-0.5 text-zinc-300 tabular-nums ring-1 ring-white/10">
@@ -615,10 +697,10 @@ function CoachBody({
       </div>
 
       {/* Scrollable conversation thread */}
-      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto pr-0.5">
+      <div className="min-h-0 flex-1 touch-pan-y space-y-3 overflow-y-auto overscroll-contain pr-0.5">
         {chronological.length === 0 && !busy && (
           <div className="surface-raised space-y-3 rounded-2xl p-4 text-center">
-            <span className="mx-auto flex size-11 items-center justify-center rounded-2xl bg-accent/15 text-accent ring-1 ring-accent/25">
+            <span className="mx-auto flex size-11 items-center justify-center rounded-2xl bg-raised text-white ring-1 ring-white/15">
               <Sparkles size={20} />
             </span>
             <div className="space-y-1">
@@ -632,7 +714,7 @@ function CoachBody({
                 <button
                   key={s}
                   type="button"
-                  className="rounded-full bg-white/5 px-3 py-1.5 text-xs text-zinc-200 ring-1 ring-white/10 hover:bg-accent/15 hover:text-accent"
+                  className="rounded-full bg-white/5 px-3 py-1.5 text-xs text-zinc-200 ring-1 ring-white/10 hover:bg-white/12 hover:text-white"
                   onClick={() => void ask(s)}
                 >
                   {s}
@@ -647,13 +729,13 @@ function CoachBody({
           return (
             <div key={`${m.ts}-${idx}`} className="space-y-2">
               <div className="ml-10 flex justify-end">
-                <p className="rounded-2xl rounded-tr-sm bg-accent/20 px-3.5 py-2 text-sm text-zinc-100 ring-1 ring-accent/25">
+                <p className="rounded-2xl rounded-tr-sm bg-raised px-3.5 py-2 text-sm text-zinc-100 ring-1 ring-white/15">
                   {m.q}
                 </p>
               </div>
               <div className="surface-raised mr-4 space-y-2 rounded-2xl rounded-tl-sm p-3.5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium ${SOURCE_META[m.source].className}`}>
+                  <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium ${SOURCE_META[m.source].className}`}>
                     {m.source === 'smart' ? <Zap size={10} /> : <Sparkles size={10} />}
                     {SOURCE_META[m.source].label}
                   </span>
@@ -706,59 +788,63 @@ function CoachBody({
         <div ref={endRef} />
       </div>
 
-      {note && <p role="status" className="text-xs text-zinc-400">{note}</p>}
+      {note && <p role="status" className="shrink-0 text-xs text-zinc-400">{note}</p>}
 
       {/* Compact bottom composer */}
-      <div className="surface space-y-2 rounded-2xl p-2.5">
-        <div className="flex items-center justify-between gap-2 overflow-x-auto">
-          <div className="flex gap-1" role="group" aria-label="Target meal">
-            {SLOT_LABELS.map((s) => (
-              <button
-                key={s.id}
-                type="button"
-                aria-pressed={wanted === s.id}
-                className={`min-h-7 rounded-full px-2.5 text-[11px] font-medium transition ${
-                  wanted === s.id ? 'bg-accent text-[#03150e]' : 'bg-white/5 text-zinc-400 hover:text-zinc-200'
-                }`}
-                onClick={() => setWanted(wanted === s.id ? '' : s.id)}
-              >
-                {s.short}
-              </button>
-            ))}
+      <div className="surface shrink-0 space-y-2 rounded-2xl p-2.5">
+        {!compactComposer && (
+          <div className="flex items-center justify-between gap-2 overflow-x-auto">
+            <div className="flex gap-1" role="group" aria-label="Target meal">
+              {SLOT_LABELS.map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  aria-pressed={wanted === s.id}
+                  className={`min-h-7 rounded-full px-2.5 text-[11px] font-medium transition ${
+                    wanted === s.id ? 'bg-[var(--color-cta-bg)] text-[var(--color-cta-fg)]' : 'bg-white/5 text-zinc-400 hover:text-zinc-200'
+                  }`}
+                  onClick={() => setWanted(wanted === s.id ? '' : s.id)}
+                >
+                  {s.short}
+                </button>
+              ))}
+            </div>
+            <div className="flex gap-1" role="group" aria-label="Coach language">
+              {(['Auto', 'English', 'Hinglish', 'Hindi'] as const).map((l) => (
+                <button
+                  key={l}
+                  type="button"
+                  aria-pressed={lang === l}
+                  className={`min-h-7 rounded-full px-2 text-[11px] transition ${
+                    lang === l ? 'text-white ring-1 ring-white/50' : 'text-zinc-500 hover:text-zinc-300'
+                  }`}
+                  onClick={() => {
+                    localStorage.setItem('coachLang', l)
+                    setLang(l)
+                  }}
+                >
+                  {l === 'English' ? 'EN' : l}
+                </button>
+              ))}
+            </div>
           </div>
-          <div className="flex gap-1" role="group" aria-label="Coach language">
-            {(['Auto', 'English', 'Hinglish', 'Hindi'] as const).map((l) => (
-              <button
-                key={l}
-                type="button"
-                aria-pressed={lang === l}
-                className={`min-h-7 rounded-full px-2 text-[11px] transition ${
-                  lang === l ? 'text-accent ring-1 ring-accent/60' : 'text-zinc-500 hover:text-zinc-300'
-                }`}
-                onClick={() => {
-                  localStorage.setItem('coachLang', l)
-                  setLang(l)
-                }}
-              >
-                {l === 'English' ? 'EN' : l}
-              </button>
-            ))}
-          </div>
-        </div>
+        )}
 
-        <div className="flex gap-1.5 overflow-x-auto">
-          {smartChips.map((chip) => (
-            <button
-              key={chip}
-              type="button"
-              disabled={busy}
-              className="shrink-0 rounded-full bg-white/5 px-2.5 py-1 text-[11px] text-zinc-300 ring-1 ring-white/10 hover:text-accent"
-              onClick={() => void ask(chip)}
-            >
-              {chip}
-            </button>
-          ))}
-        </div>
+        {!compactComposer && (
+          <div className="flex gap-1.5 overflow-x-auto">
+            {smartChips.map((chip) => (
+              <button
+                key={chip}
+                type="button"
+                disabled={busy}
+                className="shrink-0 rounded-full bg-white/5 px-2.5 py-1 text-[11px] text-zinc-300 ring-1 ring-white/10 hover:text-white"
+                onClick={() => void ask(chip)}
+              >
+                {chip}
+              </button>
+            ))}
+          </div>
+        )}
 
         <form
           className="flex items-center gap-2"
@@ -773,6 +859,8 @@ function CoachBody({
             aria-label="Ask the coach"
             placeholder={lang === 'Hinglish' ? 'Coach se poocho…' : lang === 'Hindi' ? 'कोच से पूछें…' : 'Ask your coach…'}
             value={q}
+            onFocus={() => onInputFocusChange?.(true)}
+            onBlur={() => onInputFocusChange?.(false)}
             onChange={(e) => setQ(e.target.value)}
           />
           {busy ? (
@@ -826,7 +914,7 @@ export function Recipe() {
         {r.missed.length > 0 && <p className="text-xs text-carbs">Not in offline list: {r.missed.join(', ')}</p>}
         {ok ? <p className="text-xs text-zinc-400">Estimate per katori: {round(total.calories / n)} kcal · {round(total.proteinG / n)}g protein</p> : null}
         <button type="button" className="btn btn-primary w-full" disabled={!ok} onClick={save}>Save recipe</button>
-        {done && <p role="status" className="text-xs text-accent">{done}</p>}
+        {done && <p role="status" className="text-xs text-zinc-200">{done}</p>}
       </div>
     </details>
   )
@@ -845,7 +933,7 @@ export function Templates({ date, meal, items }: { date: string; meal: Parameter
         setSaved(true)
         window.setTimeout(() => setSaved(false), 1800)
       }}>
-        {saved ? <><Check size={13} className="text-accent" /> Saved as template</> : 'Save as template'}
+        {saved ? <><Check size={13} className="text-white" /> Saved as template</> : 'Save as template'}
       </button>
     )
   }

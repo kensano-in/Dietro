@@ -16,6 +16,7 @@ import {
 } from 'lucide-react'
 import type { Profile } from '../lib/goals.ts'
 import { APP_NAME } from '../lib/app.ts'
+import { useBodyScrollLock, useEscapeKey, useFocusRestore } from './ui.tsx'
 import {
   DEFAULT_EQUIPMENT_BY_LOCATION,
   EQUIPMENT_GROUPS,
@@ -81,8 +82,8 @@ function RadioRow({
       onClick={onClick}
       className={`flex w-full items-center gap-3.5 rounded-xl border px-4 py-4 text-left transition-colors ${
         selected
-          ? 'border-accent bg-accent/10'
-          : 'border-line bg-card hover:border-accent/40'
+          ? 'border-[var(--color-cta-bg)] bg-raised'
+          : 'border-line bg-card hover:border-zinc-500'
       }`}
     >
       {icon && <div className="shrink-0 text-zinc-200">{icon}</div>}
@@ -90,7 +91,7 @@ function RadioRow({
         <div className="flex items-center gap-2">
           <span className="text-base font-semibold text-white">{title}</span>
           {badge && (
-            <span className="rounded-md border border-accent/60 px-2 py-0.5 text-[11px] font-medium text-accent">
+            <span className="rounded-md border border-line bg-raised px-2 py-0.5 text-[11px] font-medium text-zinc-200">
               {badge}
             </span>
           )}
@@ -100,10 +101,10 @@ function RadioRow({
       <span
         aria-hidden="true"
         className={`grid size-5 shrink-0 place-items-center rounded-full border-2 transition-colors ${
-          selected ? 'border-accent' : 'border-zinc-500'
+          selected ? 'border-[var(--color-cta-bg)]' : 'border-zinc-500'
         }`}
       >
-        {selected && <span className="size-2.5 rounded-full bg-accent" />}
+        {selected && <span className="size-2.5 rounded-full bg-[var(--color-cta-bg)]" />}
       </span>
     </button>
   )
@@ -126,7 +127,7 @@ function UnitToggle<T extends string>({
           type="button"
           onClick={() => onChange(o.id)}
           className={`min-h-10 whitespace-nowrap rounded-[10px] px-3 text-sm font-semibold transition-colors ${
-            value === o.id ? 'bg-accent text-[#03150e]' : 'text-zinc-400 hover:text-zinc-200'
+            value === o.id ? 'bg-[var(--color-cta-bg)] text-[var(--color-cta-fg)]' : 'text-zinc-400 hover:text-zinc-200'
           }`}
         >
           {o.label}
@@ -170,6 +171,9 @@ export function WorkoutWizard({
   onComplete: (program: WorkoutProgram, generatedRoutines: WorkoutRoutine[]) => void
 }) {
   const [step, setStep] = useState<WizardStep>('units')
+  useBodyScrollLock()
+  useEscapeKey(onClose)
+  useFocusRestore()
   const [weightUnit, setWeightUnit] = useState<WeightUnitPref>(initialProgram?.weightUnit ?? 'kg')
   const [distanceUnit, setDistanceUnit] = useState<DistanceUnitPref>(initialProgram?.distanceUnit ?? 'km')
   const [measureUnit, setMeasureUnit] = useState<MeasureUnitPref>(initialProgram?.measureUnit ?? 'cm')
@@ -317,7 +321,7 @@ export function WorkoutWizard({
               </button>
             )}
             {step === 'mode' && (
-              <button type="button" onClick={finishSelfBuilt} className="text-sm font-semibold text-accent">
+              <button type="button" onClick={finishSelfBuilt} className="text-sm font-semibold text-zinc-200 hover:text-white">
                 Skip
               </button>
             )}
@@ -327,7 +331,7 @@ export function WorkoutWizard({
               {GUIDED_BAR_STEPS.map((s, i) => (
                 <span
                   key={s}
-                  className={`h-1 rounded-full transition-colors ${i <= barIndex ? 'bg-accent' : 'bg-zinc-800'}`}
+                  className={`h-1 rounded-full transition-colors ${i <= barIndex ? 'bg-[var(--color-cta-bg)]' : 'bg-zinc-800'}`}
                 />
               ))}
             </div>
@@ -359,7 +363,7 @@ export function WorkoutWizard({
 
         {step === 'health' && (
           <div className="flex min-h-[60vh] flex-col items-center justify-center text-center">
-            <div className="mb-6 grid size-20 place-items-center rounded-3xl bg-accent/15 text-accent">
+            <div className="mb-6 grid size-20 place-items-center rounded-3xl border border-line bg-raised text-white">
               <HeartPulse size={40} />
             </div>
             <h2 className="text-2xl font-bold">On-Device Health Sync</h2>
@@ -560,7 +564,7 @@ export function WorkoutWizard({
               type="button"
               onClick={() => setFocus('balanced')}
               className={`w-full rounded-xl border px-4 py-4 text-left text-base font-semibold transition-colors ${
-                focus === 'balanced' ? 'border-accent bg-accent/10 text-white' : 'border-line bg-card text-zinc-200'
+                focus === 'balanced' ? 'border-[var(--color-cta-bg)] bg-raised text-white' : 'border-line bg-card text-zinc-200'
               }`}
             >
               Balanced Program
@@ -619,7 +623,7 @@ export function WorkoutWizard({
                 value={eqSearch}
                 onChange={(e) => setEqSearch(e.target.value)}
                 placeholder="Search equipment"
-                className="w-full rounded-xl border border-line bg-card py-2.5 pr-3 pl-10 text-sm text-white placeholder:text-zinc-500 focus:border-accent focus:outline-none"
+                className="w-full rounded-xl border border-line bg-card py-2.5 pr-3 pl-10 text-sm text-white placeholder:text-zinc-500 focus:border-[var(--color-cta-bg)] focus:outline-none"
               />
             </div>
             <div className="space-y-5">
@@ -645,7 +649,7 @@ export function WorkoutWizard({
                             aria-hidden="true"
                             className={`grid size-9 shrink-0 place-items-center rounded-[10px] border transition-colors ${
                               on
-                                ? 'border-accent/45 bg-accent/12 text-accent'
+                                ? 'border-zinc-500/60 bg-raised text-white'
                                 : 'border-line bg-card text-zinc-300'
                             }`}
                           >
@@ -655,7 +659,7 @@ export function WorkoutWizard({
                           <span
                             aria-hidden="true"
                             className={`grid size-5 shrink-0 place-items-center rounded-[6px] border transition-colors ${
-                              on ? 'border-accent bg-accent text-[#03150e]' : 'border-zinc-600'
+                              on ? 'border-[var(--color-cta-bg)] bg-[var(--color-cta-bg)] text-[var(--color-cta-fg)]' : 'border-zinc-600'
                             }`}
                           >
                             {on && <Check size={14} strokeWidth={3} />}
@@ -721,7 +725,7 @@ export function WorkoutWizard({
                       key={i}
                       className={`h-3.5 flex-1 rounded-sm ${
                         i < (experience === 'beginner' ? 1 : experience === 'intermediate' ? 2 : 3)
-                          ? 'bg-accent'
+                          ? 'bg-[var(--color-cta-bg)]'
                           : 'bg-line'
                       }`}
                     />
@@ -733,7 +737,7 @@ export function WorkoutWizard({
                 <p className="mt-1 text-base font-bold text-white tabular-nums">{daysPerWeek}</p>
                 <div className="mt-3 grid grid-cols-7 gap-1" aria-hidden="true">
                   {[0, 1, 2, 3, 4, 5, 6].map((i) => (
-                    <span key={i} className={`h-3.5 rounded-sm ${i < daysPerWeek ? 'bg-accent' : 'bg-line'}`} />
+                    <span key={i} className={`h-3.5 rounded-sm ${i < daysPerWeek ? 'bg-[var(--color-cta-bg)]' : 'bg-line'}`} />
                   ))}
                 </div>
               </div>
@@ -744,9 +748,9 @@ export function WorkoutWizard({
               if (!ws.hasDisability && !ws.hasHealthIssue && ws.activityHoursPerWeek < 3) return null
               const rules = buildWorkoutSafetyRules(ws)
               return (
-                <section className="rounded-2xl border border-accent/35 bg-accent/10 p-4 space-y-2">
+                <section className="rounded-2xl border border-line bg-raised p-4 space-y-2">
                   <div className="flex items-center gap-2">
-                    <ShieldCheck size={17} className="shrink-0 text-accent" aria-hidden="true" />
+                    <ShieldCheck size={17} className="shrink-0 text-zinc-200" aria-hidden="true" />
                     <h3 className="text-sm font-bold text-white">Safety Profile Applied</h3>
                   </div>
                   <p className="text-xs text-zinc-300">
@@ -814,7 +818,7 @@ export function WorkoutWizard({
         <footer className="mx-auto w-full max-w-md border-t border-line bg-black px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))]">
           {step === 'health' ? (
             <div className="space-y-2.5">
-              <button type="button" onClick={() => setStep('gender')} className="min-h-12 w-full rounded-xl bg-accent text-sm font-semibold text-[#03150e]">
+              <button type="button" onClick={() => setStep('gender')} className="min-h-12 w-full rounded-xl bg-[var(--color-cta-bg)] text-sm font-semibold text-[var(--color-cta-fg)]">
                 Got it, Continue
               </button>
               <button type="button" onClick={() => setStep('gender')} className="min-h-11 w-full rounded-xl bg-raised text-sm font-semibold text-zinc-200">
@@ -822,7 +826,7 @@ export function WorkoutWizard({
               </button>
             </div>
           ) : step === 'summary' ? (
-            <button type="button" onClick={finishGuided} className="min-h-12 w-full rounded-xl bg-accent text-sm font-semibold text-[#03150e]">
+            <button type="button" onClick={finishGuided} className="min-h-12 w-full rounded-xl bg-[var(--color-cta-bg)] text-sm font-semibold text-[var(--color-cta-fg)]">
               Save Program ({daysPerWeek} Routines)
             </button>
           ) : (
@@ -846,7 +850,7 @@ export function WorkoutWizard({
                   const idx = order.indexOf(step)
                   if (idx >= 0 && idx < order.length - 1) setStep(order[idx + 1]!)
                 }}
-                className="min-h-12 w-full rounded-xl bg-accent text-sm font-semibold text-[#03150e] active:scale-[0.99]"
+                className="min-h-12 w-full rounded-xl bg-[var(--color-cta-bg)] text-sm font-semibold text-[var(--color-cta-fg)] active:scale-[0.99]"
               >
                 Continue
               </button>

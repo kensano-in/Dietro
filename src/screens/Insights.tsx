@@ -20,7 +20,7 @@ import { APP_NAME } from '../lib/app.ts'
 
 type InsightsTab = 'overview' | 'trends' | 'log'
 
-const CELL = { none: 'text-zinc-600', under: 'bg-info/20 text-info', on: 'bg-accent text-[#03150e]', over: 'bg-carbs/25 text-carbs' } as const
+const CELL = { none: 'text-zinc-600', under: 'bg-info/20 text-info', on: 'bg-[var(--color-cta-bg)] text-[var(--color-cta-fg)]', over: 'bg-carbs/25 text-carbs' } as const
 const avg = (n: number[]) => (n.length ? n.reduce((a, b) => a + b, 0) / n.length : 0)
 
 export function Insights({ today, targets, profile, onDay, onSettings }: {
@@ -33,6 +33,7 @@ export function Insights({ today, targets, profile, onDay, onSettings }: {
   const [history, setHistory] = useState(false)
   const [checkInNote, setCheckInNote] = useState('')
   const [streakNote, setStreakNote] = useState('')
+  const [deletedWeight, setDeletedWeight] = useState<{ date: string; kg: number } | null>(null)
   const [healthProfile] = useState<HealthProfile>(loadHealthProfile)
 
   const data = useLiveQuery(async () => {
@@ -69,7 +70,7 @@ export function Insights({ today, targets, profile, onDay, onSettings }: {
   const streak = prev === today || prev === addDays(today, -1) ? run : 0
 
   const kpis = [
-    { label: 'Avg calories', value: `${round(kcal)}`, hint: kcal ? `${kcal >= targets.calories ? '+' : ''}${round(kcal - targets.calories)} vs target` : 'No logs', Icon: Flame, tone: 'text-accent' },
+    { label: 'Avg calories', value: `${round(kcal)}`, hint: kcal ? `${kcal >= targets.calories ? '+' : ''}${round(kcal - targets.calories)} vs target` : 'No logs', Icon: Flame, tone: 'text-zinc-200' },
     { label: 'Avg protein', value: `${round(protein)} g`, hint: `${round((protein / (targets.proteinG || 1)) * 100)}% of target`, Icon: Beef, tone: 'text-protein' },
     { label: 'Logging streak', value: `${streak} day${streak === 1 ? '' : 's'}`, hint: `Best ${best} days`, Icon: Zap, tone: 'text-amber-300' },
     { label: 'Water · Fiber', value: `${round(avg(waterDays) / 1000, 1)} L`, hint: `${round(avg(meals.map((m) => m.fiberG)))} / ${fiberGoal()} g fiber`, Icon: Droplets, tone: 'text-sky-300' },
@@ -150,7 +151,7 @@ export function Insights({ today, targets, profile, onDay, onSettings }: {
 
           <section className="card space-y-2.5 text-sm">
             <div className="flex items-center gap-2.5">
-              <span className="grid size-8 shrink-0 place-items-center rounded-xl bg-accent/14 text-accent">
+              <span className="grid size-8 shrink-0 place-items-center rounded-xl border border-line bg-raised text-zinc-200">
                 <TrendingUp size={16} />
               </span>
               <div className="min-w-0 flex-1">
@@ -164,8 +165,8 @@ export function Insights({ today, targets, profile, onDay, onSettings }: {
             </div>
             <p className="text-xs leading-relaxed text-zinc-300">{checkIn.reason}</p>
             {checkIn.safetyNote && (
-              <p className="flex items-start gap-1.5 rounded-xl border border-accent/25 bg-accent/8 px-2.5 py-1.5 text-[11px] leading-snug text-zinc-300">
-                <ShieldCheck size={13} className="mt-0.5 shrink-0 text-accent" aria-hidden="true" />
+              <p className="flex items-start gap-1.5 rounded-xl border border-line bg-raised px-2.5 py-1.5 text-[11px] leading-snug text-zinc-300">
+                <ShieldCheck size={13} className="mt-0.5 shrink-0 text-zinc-200" aria-hidden="true" />
                 <span>{checkIn.safetyNote}</span>
               </p>
             )}
@@ -195,7 +196,7 @@ export function Insights({ today, targets, profile, onDay, onSettings }: {
                 </button>
               </div>
             )}
-            {checkInNote && <p role="status" className="text-xs text-accent">{checkInNote}</p>}
+            {checkInNote && <p role="status" className="text-xs text-zinc-200">{checkInNote}</p>}
           </section>
 
           <section className="card space-y-3">
@@ -264,7 +265,7 @@ export function Insights({ today, targets, profile, onDay, onSettings }: {
                 key={n}
                 type="button"
                 aria-pressed={range === n}
-                className={`min-h-9 rounded-xl text-xs font-semibold transition-colors ${range === n ? 'bg-accent text-[#03150e]' : 'text-zinc-400 hover:text-zinc-200'}`}
+                className={`min-h-9 rounded-xl text-xs font-semibold transition-colors ${range === n ? 'bg-[var(--color-cta-bg)] text-[var(--color-cta-fg)]' : 'text-zinc-400 hover:text-zinc-200'}`}
                 onClick={() => setRange(n)}
               >
                 {n} Days
@@ -272,7 +273,7 @@ export function Insights({ today, targets, profile, onDay, onSettings }: {
             ))}
           </div>
 
-          <WeekBars key={`c${range}`} title={`Calories · ${range} days`} unit="kcal" color="bg-accent" data={points('calories')} />
+          <WeekBars key={`c${range}`} title={`Calories · ${range} days`} unit="kcal" color="bg-[var(--color-cta-bg)]" data={points('calories')} />
           <WeekBars key={`p${range}`} title={`Protein · ${range} days`} unit="g" color="bg-protein" data={points('proteinG')} />
           <WeekBars key={`st${range}`} title={`Steps · ${range} days`} unit="steps" color="bg-info" data={stepPoints} />
 
@@ -283,7 +284,7 @@ export function Insights({ today, targets, profile, onDay, onSettings }: {
               {latest && weekAgo && ` · ${latest.kg > weekAgo.kg ? '+' : ''}${round(toUnit(latest.kg) - toUnit(weekAgo.kg), 1)} ${unit} in 7+ days`}
             </p>
             <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (kgOk) void db.weights.put({ date: today, kg: kgNum }).then(() => setKg('')) }}>
-              <input className="field !min-h-10 text-sm" type="text" inputMode="decimal" placeholder={`Today’s weight (${unit})`} aria-label={`Today’s weight in ${unit}`} value={kg} onChange={(e) => setKg(e.target.value)} />
+              <input className="field !min-h-10" type="text" inputMode="decimal" placeholder={`Today’s weight (${unit})`} aria-label={`Today’s weight in ${unit}`} value={kg} onChange={(e) => setKg(e.target.value)} />
               <button type="submit" className="btn btn-primary !min-h-10" disabled={!kgOk}>Log</button>
             </form>
             {kg !== '' && !kgOk && <p role="alert" className="text-xs text-red-300">Enter a weight between {toUnit(20)} and {toUnit(300)} {unit}</p>}
@@ -296,9 +297,42 @@ export function Insights({ today, targets, profile, onDay, onSettings }: {
                 {[...weights].reverse().slice(0, 30).map((w) => (
                   <p key={w.date} className="flex items-center py-1.5 text-sm tabular-nums">
                     <span className="flex-1">{fmtDay(w.date)} · {toUnit(w.kg)} {unit}</span>
-                    <button type="button" className="min-h-8 px-2 text-xs text-red-300" onClick={() => void db.weights.delete(w.date)}>Delete</button>
+                    <button
+                      type="button"
+                      className="min-h-9 px-2.5 text-xs font-medium text-rose-400 hover:underline"
+                      onClick={() => {
+                        void db.weights.delete(w.date).then(() => setDeletedWeight(w))
+                      }}
+                    >
+                      Delete
+                    </button>
                   </p>
                 ))}
+              </div>
+            )}
+            {deletedWeight && (
+              <div role="status" className="flex items-center justify-between gap-2 rounded-xl border border-line bg-raised px-3 py-2 text-xs text-zinc-200">
+                <span>Removed {fmtDay(deletedWeight.date)} weigh-in</span>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    className="font-bold text-amber-300 hover:underline"
+                    onClick={() => {
+                      const row = deletedWeight
+                      setDeletedWeight(null)
+                      void db.weights.put(row)
+                    }}
+                  >
+                    Undo
+                  </button>
+                  <button
+                    type="button"
+                    className="text-zinc-400 hover:text-white"
+                    onClick={() => setDeletedWeight(null)}
+                  >
+                    Dismiss
+                  </button>
+                </div>
               </div>
             )}
           </section>
@@ -320,7 +354,7 @@ export function Insights({ today, targets, profile, onDay, onSettings }: {
                 const st = status(d)
                 return (
                   <button key={d} type="button" disabled={d > today} aria-label={`Open ${fmtDay(d)}`} onClick={() => onDay(d)}
-                    className={`icon-spring grid aspect-square place-content-center justify-items-center rounded-xl leading-none tabular-nums ${CELL[st]} ${d === today ? 'ring-1 ring-accent' : ''}`}>
+                    className={`icon-spring grid aspect-square place-content-center justify-items-center rounded-xl leading-none tabular-nums ${CELL[st]} ${d === today ? 'ring-1 ring-[var(--color-cta-bg)]' : ''}`}>
                     <span>{i + 1}</span>
                     <span className="flex h-2.5 items-center justify-center">
                       {st === 'on' && <Check size={9} strokeWidth={3} />}
@@ -335,7 +369,7 @@ export function Insights({ today, targets, profile, onDay, onSettings }: {
               {monthLogged.length} logged · {monthDays.filter((d) => status(d) === 'on').length} on target · avg {round(avg(monthLogged.map((d) => data.days.get(d)!.calories)))} kcal
             </p>
             <p className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-zinc-500">
-              <span className="inline-flex items-center gap-1"><Check size={11} className="text-accent" /> within 10%</span>
+              <span className="inline-flex items-center gap-1"><Check size={11} className="text-zinc-200" /> within 10%</span>
               <span className="inline-flex items-center gap-1"><ArrowDown size={11} className="text-info" /> under</span>
               <span className="inline-flex items-center gap-1"><ArrowUp size={11} className="text-carbs" /> over</span>
               <span>· tap a day to open it</span>

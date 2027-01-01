@@ -33,7 +33,7 @@ export function GoalForm({ initial, submitLabel, onSave }: {
     <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); if (valid.success && targetsOk) void onSave(profile, targets) }}>
       {!initial && (
         <div className="flex gap-1" aria-label={`Step ${step} of 3`}>
-          {[1, 2, 3].map((n) => <span key={n} className={`h-1.5 flex-1 rounded-full ${n <= step ? 'bg-accent' : 'bg-raised'}`} />)}
+          {[1, 2, 3].map((n) => <span key={n} className={`h-1.5 flex-1 rounded-full ${n <= step ? 'bg-[var(--color-cta-bg)]' : 'bg-raised'}`} />)}
         </div>
       )}
       <div className="space-y-4" hidden={hide(1)}>

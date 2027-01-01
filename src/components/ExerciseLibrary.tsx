@@ -13,6 +13,7 @@ import {
 import { getExerciseCaution, loadHealthProfile } from '../lib/healthProfile.ts'
 import { ExerciseRowThumb } from './ExerciseDemoStage.tsx'
 import { EquipmentCircle, MuscleThumb } from './MuscleSvg.tsx'
+import { useBodyScrollLock, useEscapeKey, useFocusRestore } from './ui.tsx'
 
 const UPPER_MUSCLES: MuscleId[] = [
   'abdominals', 'biceps', 'chest', 'forearms', 'lats', 'lower_back', 'neck', 'shoulders', 'traps', 'triceps', 'upper_back',
@@ -44,6 +45,12 @@ export function ExerciseLibrary({
   const [selectedMuscles, setSelectedMuscles] = useState<Set<MuscleId>>(new Set())
   const [sheet, setSheet] = useState<'none' | 'equipment' | 'muscles' | 'create'>('none')
   const [pickedIds, setPickedIds] = useState<Set<string>>(new Set())
+  useBodyScrollLock()
+  useFocusRestore()
+  useEscapeKey(() => {
+    if (sheet !== 'none') setSheet('none')
+    else onCancel()
+  })
 
   // Custom exercise form
   const [cName, setCName] = useState('')
@@ -122,7 +129,7 @@ export function ExerciseLibrary({
       <div
         key={ex.id}
         className={`flex min-h-16 items-center gap-3 px-4 py-2 transition-colors ${
-          picked ? 'bg-accent/15 border-l-4 border-accent pl-3' : 'border-l-4 border-transparent'
+          picked ? 'bg-white/10 border-l-4 border-[var(--color-cta-bg)] pl-3' : 'border-l-4 border-transparent'
         }`}
       >
         <button
@@ -133,7 +140,7 @@ export function ExerciseLibrary({
           <div className="relative shrink-0">
             <ExerciseRowThumb exercise={ex} size={48} gender={gender} />
             {picked && (
-              <span className="absolute -right-0.5 -bottom-0.5 grid size-5 place-items-center rounded-full bg-accent text-[#03150e] ring-2 ring-black">
+              <span className="absolute -right-0.5 -bottom-0.5 grid size-5 place-items-center rounded-full bg-[var(--color-cta-bg)] text-[var(--color-cta-fg)] ring-2 ring-[var(--color-canvas)]">
                 <Check size={12} strokeWidth={3} />
               </span>
             )}
@@ -162,15 +169,15 @@ export function ExerciseLibrary({
   }
 
   return (
-    <div role="dialog" aria-modal="true" aria-label="Add exercise" className="fixed inset-0 z-50 flex flex-col bg-black text-white">
+    <div role="dialog" aria-modal="true" aria-label="Add exercise" className="fixed inset-0 z-50 flex flex-col bg-[var(--color-canvas)] text-white">
       {/* Header */}
       <header className="mx-auto w-full max-w-md border-b border-line px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3">
         <div className="flex min-h-10 items-center justify-between">
-          <button type="button" onClick={onCancel} className="text-sm font-medium text-accent">
+          <button type="button" onClick={onCancel} className="text-sm font-medium text-zinc-300 hover:text-white">
             Cancel
           </button>
           <h2 className="text-base font-bold text-white">Add Exercise</h2>
-          <button type="button" onClick={() => setSheet('create')} className="text-sm font-medium text-accent">
+          <button type="button" onClick={() => setSheet('create')} className="text-sm font-semibold text-white">
             Create
           </button>
         </div>
@@ -182,7 +189,7 @@ export function ExerciseLibrary({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search exercise"
-            className="w-full rounded-xl border border-line bg-card py-2.5 pr-3 pl-10 text-sm text-white placeholder:text-zinc-500 focus:border-accent focus:outline-none"
+            className="w-full rounded-xl border border-line bg-card py-2.5 pr-3 pl-10 text-sm text-white placeholder:text-zinc-500 focus:border-[var(--color-cta-bg)] focus:outline-none"
           />
         </div>
 
@@ -191,7 +198,7 @@ export function ExerciseLibrary({
             type="button"
             onClick={() => setSheet('equipment')}
             className={`flex min-h-10 items-center justify-center gap-1.5 rounded-xl text-sm font-semibold transition-colors ${
-              selectedEq.size > 0 ? 'bg-accent text-[#03150e]' : 'bg-raised text-zinc-200'
+              selectedEq.size > 0 ? 'bg-[var(--color-cta-bg)] text-[var(--color-cta-fg)]' : 'bg-raised text-zinc-200'
             }`}
           >
             <span className="truncate">{selectedEq.size > 0 ? `Equipment (${selectedEq.size})` : 'All Equipment'}</span>
@@ -202,7 +209,7 @@ export function ExerciseLibrary({
                 aria-label="Clear equipment filter"
                 onClick={(e) => { e.stopPropagation(); setSelectedEq(new Set()) }}
                 onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.stopPropagation(); setSelectedEq(new Set()) } }}
-                className="grid size-4 place-items-center rounded-full bg-white/25"
+                className="grid size-4 place-items-center rounded-full bg-current/15"
               >
                 <X size={11} />
               </span>
@@ -212,7 +219,7 @@ export function ExerciseLibrary({
             type="button"
             onClick={() => setSheet('muscles')}
             className={`flex min-h-10 items-center justify-center gap-1.5 rounded-xl text-sm font-semibold transition-colors ${
-              selectedMuscles.size > 0 ? 'bg-accent text-[#03150e]' : 'bg-raised text-zinc-200'
+              selectedMuscles.size > 0 ? 'bg-[var(--color-cta-bg)] text-[var(--color-cta-fg)]' : 'bg-raised text-zinc-200'
             }`}
           >
             <span className="truncate">{selectedMuscles.size > 0 ? `Muscles (${selectedMuscles.size})` : 'All Muscles'}</span>
@@ -240,7 +247,7 @@ export function ExerciseLibrary({
             <button
               type="button"
               onClick={() => { setQuery(''); setSelectedEq(new Set()); setSelectedMuscles(new Set()) }}
-              className="mt-3 rounded-xl bg-raised px-4 py-2 text-xs font-semibold text-accent"
+              className="mt-3 rounded-xl bg-raised px-4 py-2 text-xs font-semibold text-white"
             >
               Clear filters
             </button>
@@ -265,11 +272,11 @@ export function ExerciseLibrary({
 
       {/* Multi-select sticky add bar */}
       {mode === 'multi' && pickedIds.size > 0 && (
-        <div className="fixed inset-x-0 bottom-0 z-10 mx-auto max-w-md bg-gradient-to-t from-black via-black to-transparent px-4 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+        <div className="fixed inset-x-0 bottom-0 z-10 mx-auto max-w-md bg-gradient-to-t from-[var(--color-canvas)] via-[var(--color-canvas)] to-transparent px-4 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
           <button
             type="button"
             onClick={() => onAddExercises(allExercises.filter((e) => pickedIds.has(e.id)))}
-            className="min-h-12 w-full rounded-xl bg-accent text-sm font-semibold text-[#03150e] shadow-lg"
+            className="min-h-12 w-full rounded-xl bg-[var(--color-cta-bg)] text-sm font-semibold text-[var(--color-cta-fg)] shadow-lg"
           >
             Add {pickedIds.size} {pickedIds.size === 1 ? 'exercise' : 'exercises'}
           </button>
@@ -278,7 +285,7 @@ export function ExerciseLibrary({
 
       {/* Equipment Filter Bottom Sheet */}
       {sheet === 'equipment' && (
-        <div className="fixed inset-0 z-60 flex items-end bg-black/70" onClick={() => setSheet('none')}>
+        <div role="dialog" aria-modal="true" aria-label="Filter by equipment" className="fixed inset-0 z-60 flex items-end bg-black/70" onClick={() => setSheet('none')}>
           <div className="sheet-up mx-auto flex max-h-[82dvh] w-full max-w-md flex-col rounded-t-3xl border-t border-line bg-card" onClick={(e) => e.stopPropagation()}>
             <span aria-hidden="true" className="mx-auto mt-2.5 h-1 w-10 rounded-full bg-zinc-700" />
             <h3 className="px-4 py-3 text-center text-base font-bold text-white">Equipment</h3>
@@ -292,7 +299,7 @@ export function ExerciseLibrary({
                       type="button"
                       onClick={() => toggleEq(id)}
                       className={`flex min-h-15 items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left transition-colors ${
-                        active ? 'border-accent bg-accent/15 text-white' : 'border-line bg-raised text-zinc-200'
+                        active ? 'border-[var(--color-cta-bg)] bg-white/10 text-white' : 'border-line bg-raised text-zinc-200'
                       }`}
                     >
                       <EquipmentCircle id={id} size={36} />
@@ -306,7 +313,7 @@ export function ExerciseLibrary({
               <button type="button" onClick={() => setSelectedEq(new Set())} className="min-h-11 rounded-xl bg-raised text-sm font-semibold text-white">
                 Clear Filters
               </button>
-              <button type="button" onClick={() => setSheet('none')} className="min-h-11 rounded-xl bg-accent text-sm font-semibold text-[#03150e] tabular-nums">
+              <button type="button" onClick={() => setSheet('none')} className="min-h-11 rounded-xl bg-[var(--color-cta-bg)] text-sm font-semibold text-[var(--color-cta-fg)] tabular-nums">
                 Show {filtered.length} results
               </button>
             </footer>
@@ -316,7 +323,7 @@ export function ExerciseLibrary({
 
       {/* Muscle Group Filter Bottom Sheet */}
       {sheet === 'muscles' && (
-        <div className="fixed inset-0 z-60 flex items-end bg-black/70" onClick={() => setSheet('none')}>
+        <div role="dialog" aria-modal="true" aria-label="Filter by muscle group" className="fixed inset-0 z-60 flex items-end bg-black/70" onClick={() => setSheet('none')}>
           <div className="sheet-up mx-auto flex max-h-[85dvh] w-full max-w-md flex-col rounded-t-3xl border-t border-line bg-card" onClick={(e) => e.stopPropagation()}>
             <span aria-hidden="true" className="mx-auto mt-2.5 h-1 w-10 rounded-full bg-zinc-700" />
             <div className="flex items-center justify-between gap-3 px-4 py-3">
@@ -334,7 +341,7 @@ export function ExerciseLibrary({
                       aria-pressed={gender === g}
                       onClick={() => onChangeGender(g)}
                       className={`rounded-full px-2.5 py-1 capitalize transition-colors ${
-                        gender === g ? 'bg-accent text-[#03150e]' : 'hover:text-white'
+                        gender === g ? 'bg-[var(--color-cta-bg)] text-[var(--color-cta-fg)]' : 'hover:text-white'
                       }`}
                     >
                       {g}
@@ -360,7 +367,7 @@ export function ExerciseLibrary({
                           type="button"
                           onClick={() => toggleMuscle(m)}
                           className={`flex min-h-15 items-center gap-2.5 rounded-xl border px-3 py-2 text-left transition-colors ${
-                            active ? 'border-accent bg-accent/15 text-white' : 'border-line bg-raised text-zinc-200'
+                            active ? 'border-[var(--color-cta-bg)] bg-white/10 text-white' : 'border-line bg-raised text-zinc-200'
                           }`}
                         >
                           <MuscleThumb muscle={m} size={44} highlight="var(--color-accent)" gender={gender} />
@@ -376,7 +383,7 @@ export function ExerciseLibrary({
               <button type="button" onClick={() => setSelectedMuscles(new Set())} className="min-h-11 rounded-xl bg-raised text-sm font-semibold text-white">
                 Clear Filters
               </button>
-              <button type="button" onClick={() => setSheet('none')} className="min-h-11 rounded-xl bg-accent text-sm font-semibold text-[#03150e] tabular-nums">
+              <button type="button" onClick={() => setSheet('none')} className="min-h-11 rounded-xl bg-[var(--color-cta-bg)] text-sm font-semibold text-[var(--color-cta-fg)] tabular-nums">
                 Show {filtered.length} results
               </button>
             </footer>
@@ -386,7 +393,7 @@ export function ExerciseLibrary({
 
       {/* Create Custom Exercise Sheet */}
       {sheet === 'create' && (
-        <div className="fixed inset-0 z-60 flex items-end bg-black/70" onClick={() => setSheet('none')}>
+        <div role="dialog" aria-modal="true" aria-label="Create custom exercise" className="fixed inset-0 z-60 flex items-end bg-black/70" onClick={() => setSheet('none')}>
           <form onSubmit={(e) => void saveCustom(e)} className="sheet-up mx-auto w-full max-w-md space-y-4 rounded-t-3xl border-t border-line bg-card p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold text-white">Create Custom Exercise</h3>
@@ -418,7 +425,7 @@ export function ExerciseLibrary({
               <span className="text-xs text-zinc-400">Logging tip (optional)</span>
               <input value={cTip} onChange={(e) => setCTip(e.target.value)} placeholder="Form cue or weight setup" className="field" />
             </label>
-            <button type="submit" className="min-h-12 w-full rounded-xl bg-accent text-sm font-semibold text-[#03150e]">
+            <button type="submit" className="min-h-12 w-full rounded-xl bg-[var(--color-cta-bg)] text-sm font-semibold text-[var(--color-cta-fg)]">
               Save Exercise
             </button>
           </form>

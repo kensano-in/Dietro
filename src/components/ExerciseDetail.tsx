@@ -31,6 +31,7 @@ import {
   getSmartSubstitutes,
 } from '../lib/smartCoach.ts'
 import { ExerciseDemoStage, ExerciseRowThumb } from './ExerciseDemoStage.tsx'
+import { useBodyScrollLock, useEscapeKey, useFocusRestore } from './ui.tsx'
 
 type DetailTab = 'summary' | 'history' | 'howto' | 'standards'
 type ChartMetric = 'heaviest' | '1rm' | 'avgWeight' | 'bestSetVol' | 'sessionVol' | 'totalReps'
@@ -82,6 +83,9 @@ export function ExerciseDetail({
   const [editingNote, setEditingNote] = useState(false)
   const [noteDraft, setNoteDraft] = useState(pinnedNote)
   const [toast, setToast] = useState('')
+  useBodyScrollLock()
+  useEscapeKey(onClose)
+  useFocusRestore()
 
   useEffect(() => {
     if (!toast) return
@@ -126,7 +130,7 @@ export function ExerciseDetail({
       else if (metric === 'sessionVol') value = kgToDisplay(p.sessionVolKg, unit)
       else value = p.totalReps
       return {
-        label: new Date(p.date).toLocaleDateString([], { month: 'short', day: 'numeric' }),
+        label: new Date(p.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }),
         value,
       }
     })
@@ -184,7 +188,7 @@ export function ExerciseDetail({
               aria-selected={tab === id}
               onClick={() => setTab(id)}
               className={`min-h-11 border-b-2 text-xs font-semibold transition-colors ${
-                tab === id ? 'border-accent text-accent' : 'border-transparent text-zinc-400'
+                tab === id ? 'border-[var(--color-cta-bg)] text-white' : 'border-transparent text-zinc-400'
               }`}
             >
               {label}
@@ -208,7 +212,7 @@ export function ExerciseDetail({
                 )}
               </p>
               <div className="mt-3 flex items-start gap-2 rounded-xl bg-card p-3 text-xs text-zinc-300 border border-line">
-                <Lightbulb size={15} className="mt-0.5 shrink-0 text-accent" />
+                <Lightbulb size={15} className="mt-0.5 shrink-0 text-zinc-300" />
                 <span><strong className="text-white">{getEquipmentTipHeading(exercise.equipment)}</strong> {exercise.tip}</span>
               </div>
             </div>
@@ -218,10 +222,10 @@ export function ExerciseDetail({
               <div
                 className={`rounded-2xl border p-3.5 text-xs ${
                   progression.kind === 'increase_weight'
-                    ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-100'
+                    ? 'border-zinc-500/50 bg-raised text-zinc-100'
                     : progression.kind === 'deload'
                       ? 'border-rose-500/40 bg-rose-500/10 text-rose-100'
-                      : 'border-accent/40 bg-accent/15 text-zinc-200'
+                      : 'border-line bg-raised text-zinc-200'
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
@@ -236,13 +240,13 @@ export function ExerciseDetail({
             <div className="rounded-2xl border border-line bg-card p-4 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-medium text-zinc-400">{METRIC_LABELS[metric]}</span>
-                <div className="flex gap-0.5 rounded-lg bg-card p-0.5 text-[10px] font-semibold">
+                <div className="flex gap-0.5 rounded-lg bg-card p-0.5 text-[11px] font-semibold">
                   {(['1M', '3M', '6M', '1Y', 'All'] as const).map((r) => (
                     <button
                       key={r}
                       type="button"
                       onClick={() => setRange(r)}
-                      className={`rounded-md px-2 py-1 ${range === r ? 'bg-accent text-[#03150e]' : 'text-zinc-400'}`}
+                      className={`rounded-md px-2 py-1 ${range === r ? 'bg-[var(--color-cta-bg)] text-[var(--color-cta-fg)]' : 'text-zinc-400'}`}
                     >
                       {r}
                     </button>
@@ -259,7 +263,7 @@ export function ExerciseDetail({
                 <div className="space-y-2">
                   <div className="flex items-baseline justify-between">
                     <span className="text-[11px] text-zinc-500">{chartPoints.length} sessions · Peak marked in gold</span>
-                    <span className="text-sm font-bold text-accent tabular-nums">
+                    <span className="text-sm font-bold text-white tabular-nums">
                       {chartPoints[chartPoints.length - 1]!.value.toLocaleString()} {metric === 'totalReps' ? 'reps' : unit}
                     </span>
                   </div>
@@ -311,7 +315,7 @@ export function ExerciseDetail({
                   type="button"
                   onClick={() => setMetric(m)}
                   className={`shrink-0 whitespace-nowrap rounded-full px-3.5 py-2 text-xs font-semibold transition-colors ${
-                    metric === m ? 'bg-accent text-[#03150e]' : 'bg-raised text-zinc-300'
+                    metric === m ? 'bg-[var(--color-cta-bg)] text-[var(--color-cta-fg)]' : 'bg-raised text-zinc-300'
                   }`}
                 >
                   {METRIC_LABELS[m]}
@@ -354,12 +358,12 @@ export function ExerciseDetail({
                   </div>
                   <div className="text-right">
                     <p>Level</p>
-                    <p className="mt-0.5 text-base font-bold text-accent">{strength.tier === 'None' ? '—' : strength.tier}</p>
+                    <p className="mt-0.5 text-base font-bold text-white">{strength.tier === 'None' ? '—' : strength.tier}</p>
                   </div>
                 </div>
                 <div className="relative h-2.5 overflow-hidden rounded-full bg-zinc-800">
                   <div
-                    className="h-full rounded-full bg-accent transition-[width] duration-500"
+                    className="h-full rounded-full bg-[var(--color-cta-bg)] transition-[width] duration-500"
                     style={{ width: `${Math.round(strength.progress * 100)}%` }}
                   />
                 </div>
@@ -410,10 +414,10 @@ export function ExerciseDetail({
                     <div>
                       <p className="text-sm font-bold text-white">{h.sessionName}</p>
                       <p className="text-xs text-zinc-400">
-                        {new Date(h.date).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}
+                        {new Date(h.date).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}
                       </p>
                     </div>
-                    <span className="text-xs font-semibold text-accent tabular-nums">
+                    <span className="text-xs font-semibold text-zinc-200 tabular-nums">
                       {formatVolume(h.sessionVolKg, unit)}
                     </span>
                   </div>
@@ -457,7 +461,7 @@ export function ExerciseDetail({
                     if (!editingNote) setNoteDraft(pinnedNote)
                     setEditingNote((v) => !v)
                   }}
-                  className="text-xs font-semibold text-accent"
+                  className="text-xs font-semibold text-zinc-200 hover:text-white"
                 >
                   {editingNote ? 'Cancel' : pinnedNote ? 'Edit Note' : 'Add Note'}
                 </button>
@@ -479,7 +483,7 @@ export function ExerciseDetail({
                         setToast('Note pinned')
                       })
                     }}
-                    className="min-h-10 rounded-xl bg-accent px-4 text-xs font-semibold text-[#03150e]"
+                    className="min-h-10 rounded-xl bg-[var(--color-cta-bg)] px-4 text-xs font-semibold text-[var(--color-cta-fg)]"
                   >
                     Save Note
                   </button>
@@ -499,7 +503,7 @@ export function ExerciseDetail({
         {tab === 'standards' && (
           <div className="space-y-5">
             <div className="rounded-2xl border border-line bg-card p-5 text-center space-y-2">
-              <div className="mx-auto grid size-14 place-items-center rounded-full bg-emerald-500/20 text-lg font-bold text-emerald-400">
+              <div className="mx-auto grid size-14 place-items-center rounded-full border border-line bg-raised text-lg font-bold text-white">
                 {strength.tier === 'None' ? '—' : strength.tier[0]}
               </div>
               <h3 className="text-lg font-bold text-white">Strength Targets</h3>
@@ -519,11 +523,11 @@ export function ExerciseDetail({
                 const reached = prs.best1RMKg >= targetKg && prs.best1RMKg > 0
                 return (
                   <div key={label} className="flex items-center justify-between py-3.5 text-sm">
-                    <span className={reached ? 'font-semibold text-emerald-400' : 'text-zinc-300'}>
+                    <span className={reached ? 'font-semibold text-white' : 'text-zinc-300'}>
                       {label} ({mult}× BW)
                     </span>
                     <span className="inline-flex items-center gap-1 font-semibold text-white tabular-nums">
-                      {formatWeight(targetKg, unit)} {reached && <Check size={14} strokeWidth={3} className="text-accent" />}
+                      {formatWeight(targetKg, unit)} {reached && <Check size={14} strokeWidth={3} className="text-amber-400" />}
                     </span>
                   </div>
                 )
@@ -534,7 +538,7 @@ export function ExerciseDetail({
               <button
                 type="button"
                 onClick={() => void shareExercise()}
-                className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-accent text-sm font-semibold text-[#03150e]"
+                className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[var(--color-cta-bg)] text-sm font-semibold text-[var(--color-cta-fg)]"
               >
                 <Share2 size={16} /> Share My Personal Record
               </button>
@@ -552,7 +556,7 @@ export function ExerciseDetail({
           <button
             type="button"
             onClick={onAddExercise}
-            className="min-h-12 w-full rounded-xl bg-accent text-sm font-semibold text-[#03150e]"
+            className="min-h-12 w-full rounded-xl bg-[var(--color-cta-bg)] text-sm font-semibold text-[var(--color-cta-fg)]"
           >
             Add exercise
           </button>
@@ -561,7 +565,7 @@ export function ExerciseDetail({
 
       {toast && (
         <p role="status" className="fixed inset-x-0 bottom-24 z-20 mx-auto flex w-fit items-center gap-1.5 rounded-full bg-zinc-100 px-4 py-2 text-xs font-semibold text-black shadow-lg">
-          <Check size={14} strokeWidth={3} className="text-emerald-600" /> {toast}
+          <Check size={14} strokeWidth={3} className="text-zinc-900" /> {toast}
         </p>
       )}
     </div>

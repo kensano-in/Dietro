@@ -26,17 +26,18 @@ import {
 import { getExerciseCaution, type WorkoutHealthScreening } from '../lib/healthProfile.ts'
 import { findExercise, type ExerciseDef, type WorkoutRoutine } from '../lib/workoutData.ts'
 import { ExerciseRowThumb } from './ExerciseDemoStage.tsx'
+import { useBodyScrollLock, useEscapeKey, useFocusRestore } from './ui.tsx'
 
 const BADGE_TONE_CLS: Record<CatalogProgram['badgeTone'], string> = {
-  blue: 'text-accent',
-  cyan: 'text-[#0284c7]',
-  emerald: 'text-[#059669]',
-  violet: 'text-[#7c3aed]',
-  amber: 'text-[#d97706]',
+  blue: 'text-zinc-200',
+  cyan: 'text-sky-300',
+  emerald: 'text-zinc-200',
+  violet: 'text-zinc-200',
+  amber: 'text-amber-300',
 }
 
 function CategoryIcon({ id }: { id: RoutineCategoryId }) {
-  const cls = 'size-6 text-accent'
+  const cls = 'size-6 text-zinc-200'
   switch (id) {
     case 'at_home':
       return <Home className={cls} />
@@ -103,7 +104,7 @@ function RoutineExerciseList({
             {isSuperset && (
               <span
                 aria-hidden="true"
-                className="absolute top-1 bottom-1 left-0 w-1 rounded-full bg-violet-500"
+                className="absolute top-1 bottom-1 left-0 w-1 rounded-full bg-zinc-300"
               />
             )}
             <div className={isSuperset ? 'ml-2.5 shrink-0' : 'shrink-0'}>
@@ -156,6 +157,13 @@ export function ExploreHub({
   const [activeProgram, setActiveProgram] = useState<CatalogProgram | null>(null)
   const [activeCategory, setActiveCategory] = useState<RoutineCategory | null>(null)
   const [savingId, setSavingId] = useState<string | null>(null)
+  useBodyScrollLock()
+  useFocusRestore()
+  useEscapeKey(() => {
+    if (activeProgram) setActiveProgram(null)
+    else if (activeCategory) setActiveCategory(null)
+    else onClose()
+  })
 
   const filteredPrograms = useMemo(() => {
     return CATALOG_PROGRAMS.filter((p) => {
@@ -191,7 +199,7 @@ export function ExploreHub({
   if (activeCategory) {
     const flaggedInCat = countFlaggedExercises(activeCategory.routines, customExercises, workoutScreening)
     return (
-      <div role="dialog" aria-modal="true" aria-label={activeCategory.label} className="fixed inset-0 z-50 flex flex-col bg-black text-white">
+      <div role="dialog" aria-modal="true" aria-label={activeCategory.label} className="fixed inset-0 z-50 flex flex-col bg-[var(--color-canvas)] text-white">
         <header className="mx-auto flex w-full max-w-md items-center gap-2 border-b border-line px-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3">
           <button
             type="button"
@@ -205,8 +213,8 @@ export function ExploreHub({
         </header>
         <div className="mx-auto min-h-0 w-full max-w-md flex-1 space-y-4 overflow-y-auto px-4 py-4 pb-20">
           {flaggedInCat > 0 && (
-            <p className="flex items-start gap-2 rounded-xl border border-accent/30 bg-accent/10 px-3 py-2.5 text-xs text-zinc-200">
-              <ShieldCheck size={15} className="mt-0.5 shrink-0 text-accent" aria-hidden="true" />
+            <p className="flex items-start gap-2 rounded-xl border border-line bg-raised px-3 py-2.5 text-xs text-zinc-200">
+              <ShieldCheck size={15} className="mt-0.5 shrink-0 text-white" aria-hidden="true" />
               <span>{flaggedInCat} flagged exercise{flaggedInCat === 1 ? '' : 's'} will automatically be swapped or adjusted for your health profile when saved.</span>
             </p>
           )}
@@ -241,7 +249,7 @@ export function ExploreHub({
   if (activeProgram) {
     const flaggedInProg = countFlaggedExercises(activeProgram.routines, customExercises, workoutScreening)
     return (
-      <div role="dialog" aria-modal="true" aria-label={activeProgram.title} className="fixed inset-0 z-50 flex flex-col bg-black text-white">
+      <div role="dialog" aria-modal="true" aria-label={activeProgram.title} className="fixed inset-0 z-50 flex flex-col bg-[var(--color-canvas)] text-white">
         <header className="mx-auto flex w-full max-w-md items-center gap-2 border-b border-line px-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3">
           <button
             type="button"
@@ -272,8 +280,8 @@ export function ExploreHub({
               </div>
             </div>
             {flaggedInProg > 0 && (
-              <p className="flex items-start gap-2 rounded-xl border border-accent/30 bg-accent/10 px-3 py-2.5 text-xs text-zinc-200">
-                <ShieldCheck size={15} className="mt-0.5 shrink-0 text-accent" aria-hidden="true" />
+              <p className="flex items-start gap-2 rounded-xl border border-line bg-raised px-3 py-2.5 text-xs text-zinc-200">
+                <ShieldCheck size={15} className="mt-0.5 shrink-0 text-white" aria-hidden="true" />
                 <span>{flaggedInProg} exercise{flaggedInProg === 1 ? '' : 's'} flagged by your health screening — saving adapts them automatically with safer swaps and rest floors.</span>
               </p>
             )}
@@ -317,7 +325,7 @@ export function ExploreHub({
   }
 
   return (
-    <div role="dialog" aria-modal="true" aria-label="Explore programs and routines" className="fixed inset-0 z-50 flex flex-col bg-black text-white">
+    <div role="dialog" aria-modal="true" aria-label="Explore programs and routines" className="fixed inset-0 z-50 flex flex-col bg-[var(--color-canvas)] text-white">
       <header className="mx-auto flex w-full max-w-md items-center justify-between border-b border-line px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3">
         <div className="flex items-center gap-2">
           <button
@@ -349,7 +357,7 @@ export function ExploreHub({
               aria-label="Filter by level"
               value={levelFilter}
               onChange={(e) => setLevelFilter(e.target.value as 'All' | ProgramLevel)}
-              className="min-h-10 rounded-xl border border-line bg-card px-2.5 text-xs font-semibold text-white focus:border-accent focus:outline-none"
+              className="min-h-10 rounded-xl border border-line bg-card px-2.5 text-xs font-semibold text-white focus:border-[var(--color-cta-bg)] focus:outline-none"
             >
               <option value="All">Level: All</option>
               <option value="Beginner">Beginner</option>
@@ -360,7 +368,7 @@ export function ExploreHub({
               aria-label="Filter by goal"
               value={goalFilter}
               onChange={(e) => setGoalFilter(e.target.value as 'All' | ProgramGoal)}
-              className="min-h-10 rounded-xl border border-line bg-card px-2.5 text-xs font-semibold text-white focus:border-accent focus:outline-none"
+              className="min-h-10 rounded-xl border border-line bg-card px-2.5 text-xs font-semibold text-white focus:border-[var(--color-cta-bg)] focus:outline-none"
             >
               <option value="All">Goal: All</option>
               <option value="Gain Muscle">Gain Muscle</option>
@@ -371,7 +379,7 @@ export function ExploreHub({
               aria-label="Filter by equipment"
               value={eqFilter}
               onChange={(e) => setEqFilter(e.target.value as 'All' | ProgramEquipment)}
-              className="min-h-10 rounded-xl border border-line bg-card px-2.5 text-xs font-semibold text-white focus:border-accent focus:outline-none"
+              className="min-h-10 rounded-xl border border-line bg-card px-2.5 text-xs font-semibold text-white focus:border-[var(--color-cta-bg)] focus:outline-none"
             >
               <option value="All">Gear: All</option>
               <option value="Gym">Gym</option>
@@ -393,9 +401,9 @@ export function ExploreHub({
                     key={prog.id}
                     type="button"
                     onClick={() => setActiveProgram(prog)}
-                    className="flex w-full overflow-hidden rounded-2xl border border-line bg-card text-left transition-colors hover:border-accent/40"
+                    className="flex w-full overflow-hidden rounded-2xl border border-line bg-card text-left transition-colors hover:border-zinc-500"
                   >
-                    <div className="flex w-28 shrink-0 flex-col items-center justify-center bg-white px-2 py-3 text-center">
+                    <div className="flex w-28 shrink-0 flex-col items-center justify-center bg-raised px-2 py-3 text-center">
                       <span
                         className={`whitespace-pre-line text-sm font-black italic leading-tight tracking-tight ${BADGE_TONE_CLS[prog.badgeTone]}`}
                       >
@@ -435,16 +443,16 @@ export function ExploreHub({
           <button
             type="button"
             onClick={onOpenSmartCoach}
-            className="flex w-full items-center justify-between gap-3 rounded-2xl border border-accent/35 bg-card bg-gradient-to-r from-accent/14 to-transparent p-4 text-left transition-colors hover:border-accent/65"
+            className="flex w-full items-center justify-between gap-3 rounded-2xl border border-line bg-card p-4 text-left transition-colors hover:border-zinc-500"
           >
             <div className="min-w-0 space-y-1">
               <p className="flex items-center gap-1.5 text-base font-bold text-white">
-                <Sparkles size={16} className="text-accent" /> Smart Coach
+                <Sparkles size={16} className="text-white" /> Smart Coach
               </p>
               <p className="text-xs text-zinc-300">
                 Science-based plans built from your goal, equipment &amp; recovery — zero AI fees.
               </p>
-              <span className="inline-flex items-center gap-1 pt-1 text-xs font-semibold text-accent">
+              <span className="inline-flex items-center gap-1 pt-1 text-xs font-semibold text-white">
                 Personalize now <ArrowRight size={13} />
               </span>
             </div>
@@ -459,7 +467,7 @@ export function ExploreHub({
                 key={cat.id}
                 type="button"
                 onClick={() => setActiveCategory(cat)}
-                className="flex min-h-20 items-center justify-between gap-2 rounded-2xl border border-line bg-card px-3.5 py-3 text-left transition-colors hover:border-accent/40"
+                className="flex min-h-20 items-center justify-between gap-2 rounded-2xl border border-line bg-card px-3.5 py-3 text-left transition-colors hover:border-zinc-500"
               >
                 <div className="min-w-0">
                   <p className="truncate text-sm font-bold text-white">{cat.label}</p>
@@ -467,7 +475,7 @@ export function ExploreHub({
                     {cat.routines.length} routines
                   </p>
                 </div>
-                <div className="grid size-10 shrink-0 place-items-center rounded-xl bg-accent/12">
+                <div className="grid size-10 shrink-0 place-items-center rounded-xl bg-raised">
                   <CategoryIcon id={cat.id} />
                 </div>
               </button>

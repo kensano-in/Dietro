@@ -9,7 +9,7 @@ import {
   X,
 } from 'lucide-react'
 import { APP_NAME } from '../lib/app.ts'
-import { addDays, dateKey, fmtDay, parseKey } from '../lib/date.ts'
+import { addDays, dateKey, fmtClockTime, fmtDay, parseKey } from '../lib/date.ts'
 import { StepRing } from './StepRing.tsx'
 import { TimePill, ToggleSwitch } from './ui.tsx'
 
@@ -57,15 +57,15 @@ function formatEndTime(targetMs: number): string {
   const tomorrow = new Date(now)
   tomorrow.setDate(now.getDate() + 1)
   const isTomorrow = target.toDateString() === tomorrow.toDateString()
-  const timeStr = target.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+  const timeStr = fmtClockTime(target)
   if (isToday) return `today ${timeStr}`
   if (isTomorrow) return `tomorrow ${timeStr}`
-  return `${target.toLocaleDateString([], { weekday: 'short' })} ${timeStr}`
+  return `${target.toLocaleDateString('en-GB', { weekday: 'short' })} ${timeStr}`
 }
 
 function fastingStage(hours: number): { label: string; note: string; color: string } {
-  if (hours >= 18) return { label: 'Ketosis', note: 'Deep fat oxidation', color: 'text-emerald-400' }
-  if (hours >= 12) return { label: 'Fat Burning', note: 'Glycogen depleting', color: 'text-amber-400' }
+  if (hours >= 18) return { label: 'Ketosis', note: 'Deep fat oxidation', color: 'text-white' }
+  if (hours >= 12) return { label: 'Fat Burning', note: 'Glycogen depleting', color: 'text-amber-300' }
   return { label: 'Digesting', note: 'Using recent meal fuel', color: 'text-zinc-300' }
 }
 
@@ -115,13 +115,13 @@ function Fasting() {
     setNow(Date.now())
   }
 
-  const startClock = start ? new Date(start).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : ''
+  const startClock = start ? fmtClockTime(start) : ''
 
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <Clock size={17} className="text-accent" />
+          <Clock size={17} className="text-zinc-200" />
           <h3 className="text-sm font-bold text-white">Intermittent fasting</h3>
         </div>
         {start > 0 && (
@@ -143,7 +143,7 @@ function Fasting() {
           {Math.floor(mins / 60)}h {mins % 60}m
         </p>
         <p className="text-xs text-zinc-400">of {goal}h goal</p>
-        <p className="mt-1 text-[11px] font-medium text-accent">
+        <p className="mt-1 text-[11px] font-medium text-zinc-200">
           {start > 0 ? stage.note : 'Ready to start'}
         </p>
       </StepRing>
@@ -166,7 +166,7 @@ function Fasting() {
             type="button"
             aria-pressed={goal === g}
             className={`min-h-9 whitespace-nowrap rounded-lg text-xs font-semibold tabular-nums transition-colors ${
-              goal === g ? 'bg-accent text-[#03150e]' : 'bg-raised text-zinc-300'
+              goal === g ? 'bg-[var(--color-cta-bg)] text-[var(--color-cta-fg)]' : 'bg-raised text-zinc-300'
             }`}
             onClick={() => {
               localStorage.setItem('fastGoal', String(g))
@@ -235,11 +235,11 @@ function Reminders() {
     <section className="card space-y-3">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <Bell size={17} className="text-accent" />
+          <Bell size={17} className="text-zinc-200" />
           <h3 className="text-sm font-bold text-white">Reminders</h3>
         </div>
         {perm === 'granted' ? (
-          <span className="text-[11px] font-medium text-accent">In-app allowed</span>
+          <span className="text-[11px] font-medium text-zinc-300">In-app allowed</span>
         ) : perm === 'unsupported' ? (
           <span className="text-[11px] text-zinc-500">Calendar alerts only</span>
         ) : (
@@ -271,7 +271,7 @@ function Reminders() {
                 {isCustom && (
                   <button
                     type="button"
-                    className="text-[10px] text-zinc-500 hover:text-red-300"
+                    className="min-h-8 text-[11px] text-zinc-400 hover:text-red-300"
                     onClick={() => removeCustom(name)}
                   >
                     Remove
@@ -288,7 +288,7 @@ function Reminders() {
                 target="_blank"
                 rel="noopener noreferrer"
                 aria-label={`Add ${name} to device calendar`}
-                className="inline-flex min-h-10 min-w-10 shrink-0 items-center justify-center rounded-lg border border-line bg-raised p-2 text-zinc-200 transition-colors hover:border-accent/40"
+                className="inline-flex min-h-10 min-w-10 shrink-0 items-center justify-center rounded-lg border border-line bg-raised p-2 text-zinc-200 transition-colors hover:border-zinc-500"
               >
                 <CalendarPlus size={16} />
               </a>
@@ -348,6 +348,7 @@ export function WellnessTab() {
   const [addingHabit, setAddingHabit] = useState(false)
   const [editing, setEditing] = useState(false)
   const [pickedBar, setPickedBar] = useState<number | null>(null)
+  const [undoLog, setUndoLog] = useState<Log | null>(null)
 
   const [title, unit, max] = KINDS[kind]
   const n = Number(value)
@@ -394,7 +395,7 @@ export function WellnessTab() {
               type="button"
               aria-pressed={kind === k}
               className={`min-h-9 whitespace-nowrap rounded-lg text-xs font-semibold transition-colors ${
-                kind === k ? 'bg-accent text-[#03150e]' : 'text-zinc-400 hover:text-zinc-200'
+                kind === k ? 'bg-[var(--color-cta-bg)] text-[var(--color-cta-fg)]' : 'text-zinc-400 hover:text-zinc-200'
               }`}
               onClick={() => { setKind(k); setValue(''); setPickedBar(null) }}
             >
@@ -427,7 +428,7 @@ export function WellnessTab() {
             </div>
             <div className="h-1.5 overflow-hidden rounded-full bg-raised">
               <div
-                className="h-full rounded-full bg-accent transition-[width] duration-300"
+                className="h-full rounded-full bg-[var(--color-cta-bg)] transition-[width] duration-300"
                 style={{ width: `${Math.min(100, (todayValue / goal) * 100)}%` }}
               />
             </div>
@@ -446,7 +447,7 @@ export function WellnessTab() {
                     type="button"
                     aria-pressed={active}
                     className={`min-h-9 whitespace-nowrap rounded-lg text-xs font-semibold tabular-nums transition-colors ${
-                      active ? 'bg-accent text-[#03150e]' : 'bg-raised text-zinc-300 hover:text-white'
+                      active ? 'bg-[var(--color-cta-bg)] text-[var(--color-cta-fg)]' : 'bg-raised text-zinc-300 hover:text-white'
                     }`}
                     onClick={() => logValue(h)}
                   >
@@ -496,14 +497,14 @@ export function WellnessTab() {
                   <div className="flex h-12 w-full items-end justify-center">
                     {v > 0 ? (
                       <span
-                        className={`w-full max-w-5 rounded-t ${isToday ? 'bg-accent' : 'bg-accent/55'}`}
+                        className={`w-full max-w-5 rounded-t ${isToday ? 'bg-[var(--color-cta-bg)]' : 'bg-zinc-500'}`}
                         style={{ height: `${pct}%` }}
                       />
                     ) : (
                       <span className="size-1.5 rounded-full bg-line" />
                     )}
                   </div>
-                  <span className={`text-[11px] ${isToday ? 'font-bold text-accent' : 'text-zinc-500'}`}>
+                  <span className={`text-[11px] ${isToday ? 'font-bold text-white' : 'text-zinc-500'}`}>
                     {parseKey(d).toLocaleDateString('en-GB', { weekday: 'narrow' })}
                   </span>
                 </button>
@@ -519,14 +520,37 @@ export function WellnessTab() {
             </span>
             <button
               type="button"
-              className="grid size-8 place-items-center rounded-lg text-zinc-500 hover:bg-raised hover:text-red-300"
+              className="grid size-9 place-items-center rounded-lg text-zinc-500 hover:bg-raised hover:text-red-300"
               aria-label={`Delete ${title} entry`}
-              onClick={() => save(logs.filter((x) => x.id !== l.id))}
+              onClick={() => {
+                setUndoLog(l)
+                save(logs.filter((x) => x.id !== l.id))
+              }}
             >
               <X size={14} />
             </button>
           </div>
         ))}
+        {undoLog && (
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-line bg-raised px-3 py-2 text-xs text-zinc-200">
+            <span>Removed {fmtDay(undoLog.date)} entry</span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                className="font-bold text-white underline underline-offset-2"
+                onClick={() => {
+                  save([undoLog, ...logs].slice(0, 600))
+                  setUndoLog(null)
+                }}
+              >
+                Undo
+              </button>
+              <button type="button" aria-label="Dismiss" className="text-zinc-500 hover:text-zinc-300" onClick={() => setUndoLog(null)}>
+                <X size={13} />
+              </button>
+            </div>
+          </div>
+        )}
       </section>
 
       <section className="card space-y-3">
@@ -555,7 +579,7 @@ export function WellnessTab() {
 
         <div className="h-1.5 overflow-hidden rounded-full bg-raised">
           <div
-            className="h-full rounded-full bg-accent transition-[width] duration-300"
+            className="h-full rounded-full bg-[var(--color-cta-bg)] transition-[width] duration-300"
             style={{ width: `${(done.length / (list.length || 1)) * 100}%` }}
           />
         </div>
@@ -571,8 +595,8 @@ export function WellnessTab() {
                 aria-pressed={checked}
                 className={`inline-flex min-h-10 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors ${
                   checked
-                    ? 'border-accent/55 bg-accent/14 text-accent'
-                    : 'border-line bg-raised text-zinc-200 hover:border-accent/35'
+                    ? 'border-[var(--color-cta-bg)]/60 bg-white/10 text-white'
+                    : 'border-line bg-raised text-zinc-200 hover:border-zinc-500'
                 }`}
                 onClick={() => {
                   if (editing) return saveList(list.filter((x) => x !== h))
@@ -584,13 +608,13 @@ export function WellnessTab() {
                 {editing ? (
                   <X size={13} className="shrink-0 text-red-300" aria-hidden="true" />
                 ) : checked ? (
-                  <CheckCircle2 size={15} className="shrink-0 text-accent" aria-hidden="true" />
+                  <CheckCircle2 size={15} className="shrink-0 text-white" aria-hidden="true" />
                 ) : (
                   <Circle size={15} className="shrink-0 text-zinc-500" aria-hidden="true" />
                 )}
                 <span>{h}</span>
                 {!editing && s > 0 && (
-                  <span className="text-[10px] text-zinc-400 tabular-nums">{s}d</span>
+                  <span className="text-[11px] text-zinc-400 tabular-nums">{s}d</span>
                 )}
               </button>
             )
